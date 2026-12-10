@@ -8,3 +8,12 @@ __pycache__/
 issuer.json
 license-*.json
 .ariadne/
+node_modules/
+web/node_modules/
+web/.port.json
+web/dist/
+tools/LeaseKeeper/bin/
+tools/LeaseKeeper/obj/
+csharp/**/bin/
+csharp/**/obj/
+*.user

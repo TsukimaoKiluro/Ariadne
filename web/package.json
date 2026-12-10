@@ -1,0 +1,17 @@
+{
+  "name": "ariadne-panel-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server/index.mjs",
+    "start": "concurrently -k -n server,vite \"node server/index.mjs\" \"vite\""
+  },
+  "devDependencies": {
+    "vite": "^7.1.3",
+    "concurrently": "^9.1.2"
+  }
+}

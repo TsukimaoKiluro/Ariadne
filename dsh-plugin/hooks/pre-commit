@@ -1,0 +1,14 @@
+#!/bin/sh
+# 硬性规定：提交前审计租约覆盖（见 check_leases.py）。
+# 装上：cp dsh-plugin/hooks/pre-commit .git/hooks/pre-commit
+here=$(dirname "$0")
+root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if command -v python >/dev/null 2>&1; then
+  py=python
+elif command -v python3 >/dev/null 2>&1; then
+  py=python3
+else
+  echo "[lease] 找不到 python，跳过提交前审计" >&2
+  exit 0
+fi
+exec "$py" "$here/check_leases.py" "$root"

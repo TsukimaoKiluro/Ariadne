@@ -120,6 +120,53 @@ def yushang_projects(conn):
              "active": row["active"] or 0, "ready": row["ready"] or 0} for row in rows]
 
 
+YUSHANG_REGISTRY = os.path.join(os.path.expanduser("~"), ".ariadne", "workspaces.json")
+
+
+def yushang_registry_load():
+    """读登记簿：以前 ari 开过的工作区。启动时先列这些，秒出。"""
+    try:
+        import json
+        with open(YUSHANG_REGISTRY, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        return []
+    items = data.get("workspaces") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict) and item.get("workspace")]
+
+
+def yushang_registry_add(workspace, db):
+    """把工作区登记进 ~/.ariadne/workspaces.json（幂等，最多留 100 条）。"""
+    if not workspace or not db:
+        return
+    import json
+    os.makedirs(os.path.dirname(YUSHANG_REGISTRY), exist_ok=True)
+    items = yushang_registry_load()
+    key = os.path.abspath(workspace).lower()
+    items = [item for item in items if os.path.abspath(item["workspace"]).lower() != key]
+    items.insert(0, {"workspace": os.path.abspath(workspace), "db": os.path.abspath(db),
+                     "last_seen": time.strftime("%Y-%m-%d %H:%M:%S")})
+    try:
+        with open(YUSHANG_REGISTRY, "w", encoding="utf-8") as handle:
+            json.dump({"workspaces": items[:100]}, handle, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
+def yushang_all_drives():
+    """Windows 上把存在的盘都当根（跳过 A/B 软驱）。其他平台只给 /。"""
+    if os.name != "nt":
+        return ["/"]
+    drives = []
+    for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        root = letter + ":\\"
+        if os.path.isdir(root):
+            drives.append(root)
+    return drives
+
+
 def yushang_scan_roots(extra=None):
     """扫描根：显式给的 roots 最优先；没给才回落到 home 与当前盘根。
 
@@ -133,9 +180,8 @@ def yushang_scan_roots(extra=None):
         roots = explicit + from_env
     else:
         roots = [os.path.expanduser("~")]
-        drive = os.path.splitdrive(os.getcwd())[0]
-        if drive:
-            roots.append(drive + os.sep)
+        roots.extend(yushang_all_drives())
+        roots.insert(0, os.getcwd())
     unique = []
     for item in roots:
         path = os.path.abspath(item)
@@ -182,6 +228,18 @@ def yushang_scan_workspaces(roots=None, max_depth=5, budget=8.0):
     roots = yushang_scan_roots(roots)
     deadline = time.time() + budget
     found, seen = [], set()
+    # 登记簿优先：以前开过的工作区不靠遍历也能立刻列出
+    for item in yushang_registry_load():
+        db = item.get("db") or os.path.join(item["workspace"], ".ariadne", "ledger.db")
+        if not os.path.isfile(db):
+            continue
+        real = os.path.realpath(db)
+        if real in seen:
+            continue
+        seen.add(real)
+        entry = yushang_read_ledger(db)
+        if entry is not None:
+            found.append(entry)
     queue = [(root, 0) for root in roots]
     truncated = False
     while queue:
@@ -390,6 +448,12 @@ def yushang_launch(workspace="", project="", keys=None, once=False, db="", scan=
 
     conn = core.yushang_connect(chosen_db or None, chosen_workspace)
     try:
+        try:
+            ledger_row = conn.execute("PRAGMA database_list").fetchone()
+            yushang_registry_add(chosen_workspace or os.getcwd(),
+                                 (ledger_row[2] if ledger_row else chosen_db) or "")
+        except Exception:
+            pass
         head = ""
         if once:
             if scan:

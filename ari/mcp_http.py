@@ -21,6 +21,7 @@
 import json
 import sys
 import os
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 if __package__ in (None, ""):
@@ -29,6 +30,7 @@ if __package__ in (None, ""):
 from ari import core as core_mod          # noqa: E402
 from ari import leases as leases_mod      # noqa: E402
 from ari import mcp_server                # noqa: E402
+from ari import endpoints as endpoints_mod  # noqa: E402
 
 YUSHANG_DEFAULT_PORT = 8770
 YUSHANG_MAX_BODY = 4 * 1024 * 1024
@@ -138,13 +140,52 @@ class YushangMcpHandler(BaseHTTPRequestHandler):
                     "error": {"code": -32603, "message": str(exc)}}
 
 
-def yushang_serve_http(host="127.0.0.1", port=YUSHANG_DEFAULT_PORT, workspace=""):
-    server = ThreadingHTTPServer((host, port), YushangMcpHandler)
+class YushangMcpServer(ThreadingHTTPServer):
+    # Windows 的 SO_REUSEADDR 允许重复绑定同一端口，那会让"端口被占用"永远探测不到
+    allow_reuse_address = False
+    daemon_threads = True
+
+
+def yushang_port_busy(host, port):
+    import socket
+    if not port:
+        return False
+    try:
+        with socket.create_connection((host, port), timeout=0.25):
+            return True
+    except OSError:
+        return False
+
+
+def yushang_bind_http(host, port, workspace=""):
+    """按请求端口绑定；被占用就退回 0（系统分配），返回 (server, 真实端口)。"""
+    if yushang_port_busy(host, port):
+        busy_port, port = port, 0
+        print("[ariadne-mcp] 端口 %d 已被占用，改用系统分配端口 …" % busy_port,
+              file=sys.stderr, flush=True)
+    try:
+        server = YushangMcpServer((host, port), YushangMcpHandler)
+    except OSError as failure:
+        busy = failure.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", 10048)) or \
+            getattr(failure, "winerror", None) == 10048
+        if busy is False:
+            raise
+        server = YushangMcpServer((host, 0), YushangMcpHandler)
+        print("[ariadne-mcp] 端口 %d 被占用，改用系统分配端口 %d"
+              % (port, server.server_address[1]), file=sys.stderr, flush=True)
     server.daemon_threads = True
     server.yushang_workspace = workspace
+    return server, server.server_address[1]
+
+
+def yushang_serve_http(host="127.0.0.1", port=YUSHANG_DEFAULT_PORT, workspace=""):
+    server, actual = yushang_bind_http(host, port, workspace)
     ledger = core_mod.yushang_resolve_ledger(workspace)
-    banner = ("[ariadne-mcp] http://%s:%d/mcp  ledger=%s  workspace=%s  tools=%d"
-              % (host, port, ledger["db"], ledger["workspace"], len(mcp_server.YUSHANG_TOOLS)))
+    url = "http://%s:%d/mcp" % (host, actual)
+    endpoints_mod.yushang_publish("mcp-http", {"host": host, "port": actual, "url": url,
+                                               "workspace": ledger["workspace"]})
+    banner = ("[ariadne-mcp] %s  ledger=%s  workspace=%s  tools=%d"
+              % (url, ledger["db"], ledger["workspace"], len(mcp_server.YUSHANG_TOOLS)))
     print(banner, file=sys.stderr, flush=True)
     try:
         server.serve_forever()

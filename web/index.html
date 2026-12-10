@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ariadne · 账本面板</title>
+  <script type="module" src="/src/main.js"></script>
+</head>
+<body>
+  <div class="ari-root">
+    <div class="ari-head">
+      <pre class="ari-banner" id="banner" aria-hidden="true"></pre>
+      <div class="ari-meta"><b id="title">问题账本</b> · <span id="ws">—</span></div>
+      <div class="ari-meta">ledger <span id="db">—</span></div>
+      <div class="ari-meta" id="git">git —</div>
+    </div>
+    <div class="ari-board" id="board"><div class="ari-line t-dim">…</div></div>
+    <div class="ari-out" id="out"></div>
+    <div class="ari-foot">
+      <span class="ari-prompt">ari ›</span>
+      <input class="ari-cmd" id="cmd" autocomplete="off" spellcheck="false"
+             placeholder="w &lt;id&gt; · x &lt;id&gt; 证据 · p &lt;id&gt; archive 理由 · l &lt;path&gt; · h 帮助" />
+      <select class="ari-pick" id="pick" title="切换工作区"></select>
+      <span class="ari-hint">Enter · ↑↓</span>
+    </div>
+  </div>
+</body>
+</html>

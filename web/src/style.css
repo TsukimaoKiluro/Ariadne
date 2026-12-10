@@ -1,0 +1,67 @@
+/* 与 dsh-plugin/client.js 的 .ari-* 同一套 token、同一套字号 */
+html, body { height: 100%; margin: 0; }
+.ari-root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #0b0f14;
+  color: #c9d1d9;
+  font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', 'Sarasa Mono SC', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ari-head { padding: 10px 12px 6px; border-bottom: 1px solid #1e2a36; flex: 0 0 auto; }
+.ari-banner {
+  margin: 0 0 6px;
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.06;
+  color: #56b6c2;
+  white-space: pre;
+  overflow: hidden;
+  text-shadow: 0 0 12px rgba(86, 182, 194, 0.28);
+}
+.ari-meta { font-size: 10.5px; color: #7d8590; word-break: break-all; }
+.ari-meta b { color: #c9d1d9; font-weight: 600; }
+.ari-board { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px 10px; white-space: pre; }
+.ari-board::-webkit-scrollbar { width: 8px; height: 8px; }
+.ari-board::-webkit-scrollbar-thumb { background: #22303f; border-radius: 4px; }
+.ari-board::-webkit-scrollbar-corner { background: transparent; }
+.ari-line { white-space: pre; word-break: normal; }
+.t-text { color: #c9d1d9; }
+.t-dim { color: #7d8590; }
+.t-ok { color: #4ec97a; }
+.t-err { color: #e06c75; }
+.t-warn { color: #e5c07b; }
+.t-magenta { color: #c678dd; }
+.t-accent { color: #56b6c2; }
+.t-id { color: #61afef; }
+.t-user { color: #c678dd; }
+.t-info { color: #61afef; }
+.t-strike { color: #5c6773; text-decoration: line-through; }
+.ari-sec { margin: 10px 0 3px; color: #56b6c2; letter-spacing: 0.12em; }
+.ari-sec:first-child { margin-top: 0; }
+.ari-sec span { color: inherit !important; }
+.ari-legend { color: #7d8590; font-size: 10.5px; margin: 2px 0 6px; line-height: 1.8; white-space: pre-wrap !important; }
+.ari-legend span { vertical-align: baseline; }
+.ari-out { flex: 0 1 auto; max-height: 38%; min-height: 0; overflow: auto; padding: 6px 12px 8px;
+           border-top: 1px dashed #1e2a36; white-space: pre-wrap; font-size: 11px; color: #7d8590; }
+.ari-out:empty { display: none; }
+.ari-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid #1e2a36;
+  background: #0e131a;
+}
+.ari-prompt { color: #56b6c2; flex: 0 0 auto; user-select: none; }
+.ari-cmd { flex: 1 1 auto; min-width: 0; background: transparent; border: 0; outline: 0;
+           font: inherit; color: #c9d1d9; caret-color: #56b6c2; }
+.ari-cmd::placeholder { color: #4b5563; }
+.ari-pick { flex: 0 0 auto; max-width: 46%; background: #131a22; color: #7d8590;
+            border: 1px solid #1e2a36; border-radius: 3px; font: 10.5px inherit; padding: 2px 4px; }
+.ari-hint { flex: 0 0 auto; color: #4b5563; font-size: 10.5px; }

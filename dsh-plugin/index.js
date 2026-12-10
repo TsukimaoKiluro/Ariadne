@@ -661,7 +661,33 @@ export function apply(ctx, config) {
   }
   host.onSnapshotLeases = leaseRefresh
 
-  const modelOfSession = (sessionId) => (heat.get(sessionId) || {}).model || ''
+  const modelOfSession = (sessionId) =>
+    (heat.get(sessionId) || {}).model ||
+    String(process.env.YUSHANG_AGENT || '').trim() ||
+    ''
+
+  // 从一条命令里挑出它要动的工作区路径；挑不出来就按"整个工作区"算，宁可粗不可漏。
+  const yushangShellTargets = (command, root) => {
+    const rootKey = leaseKey(root)
+    const found = []
+    const push = (value) => {
+      const raw = String(value || '').trim().replace(/^["']|["']$/g, '')
+      if (raw === '' || raw.length > 260) return
+      const looksLikePath = /[\\/]/.test(raw) || /\.[a-z0-9]{1,8}$/i.test(raw)
+      if (looksLikePath === false) return
+      let full = raw
+      if (/^([a-z]:[\\/]|\\\\)/i.test(raw) === false) {
+        full = String(root || '').replace(/[\\/]+$/, '') + '/' + raw
+      }
+      const key = leaseKey(full)
+      if (key === '' || rootKey === '') return
+      if (key !== rootKey && key.startsWith(rootKey + '/') === false) return
+      if (found.includes(key) === false) found.push(key)
+    }
+    for (const token of String(command || '').split(/[\s|&;()<>]+/)) push(token)
+    if (found.length === 0 && rootKey !== '') return [rootKey]
+    return found.slice(0, 8)
+  }
 
   // 命令行也是写通道：命令里出现被占用的路径就拦（子串匹配，宁可多拦）。
   const YUSHANG_SHELL_TOOLS = new Set(['pwsh', 'bash', 'shell', 'run_code', 'powershell'])
@@ -693,19 +719,40 @@ export function apply(ctx, config) {
       if (YUSHANG_SHELL_TOOLS.has(exec.name)) {
         const command = shellCommandOf(exec)
         if (command === '') return undefined
-        const lowered = command.replace(/\\/g, '/').toLowerCase()
-        const mine = modelOfSession(exec.agent && exec.agent.id ? String(exec.agent.id) : '')
-        const snap = leaseSnapshot()
-        for (const item of snap) {
-          const held = leaseKey(item.path || '')
-          if (held === '' || (item.model || '') === '' || item.model === mine) continue
-          const needle = (item.path || '').replace(/\\/g, '/').toLowerCase()
-          if (needle !== '' && lowered.includes(needle)) {
-            return {
-              reason: '需要先拿资源租约：命令里出现 ' + item.path + '，它正被 ' + item.model +
-                ' 占用（约 ' + Math.max(1, Number(item.remaining) || 0) + ' 秒后自动释放）。',
-            }
+        // 硬性规定：命令行也是写通道。执行前必须持有覆盖本次目标的租约；
+        // 没有被别人占着就当场代你申请（模型不用记得手动 ari_lease），
+        // 被别人占着就直接拒绝。这样"忘记申请"这条路被堵死。
+        if (process.env.YUSHANG_LEASE_ENFORCE === 'off') return undefined
+        const sessionId = exec.agent && exec.agent.id ? String(exec.agent.id) : ''
+        const model = modelOfSession(sessionId)
+        const root = options.fallbackWorkspace || ''
+        if (model === '') {
+          return {
+            reason: '无法确认调用方模型（YUSHANG_AGENT 未设置）：租约必须绑定到具体 agent。' +
+              '先 export YUSHANG_AGENT=<模型名>，或走 ari_lease <path> 手动申请。',
           }
+        }
+        const targets = yushangShellTargets(command, root)
+        for (const target of targets) {
+          const leaseRefusal = yushangLeaseGate(leaseSnapshot(), target, model)
+          if (leaseRefusal !== null) return { reason: leaseRefusal }
+        }
+        for (const target of targets.slice(0, 4)) {
+          const key = leaseKey(target)
+          leases.set(key, { model, until: Date.now() + YUSHANG_LEASE_TTL_MS, raw: target })
+          Promise.resolve(yushangRpc('lease_acquire', {
+            path: target, model, nodeId: '', sessionId, root,
+          }, sessionId)).catch(() => {})
+          const previous = leaseTimers.get(key)
+          if (previous !== undefined) clearTimeout(previous)
+          leaseTimers.set(key, setTimeout(() => {
+            leaseTimers.delete(key)
+            Promise.resolve(yushangRpc('lease_release', {
+              path: target, model, force: false, root,
+            }, sessionId)).catch(() => {})
+            const held = leases.get(key)
+            if (held !== undefined && held.model === model) leases.delete(key)
+          }, YUSHANG_LEASE_AUTO_MS))
         }
         return undefined
       }

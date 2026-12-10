@@ -194,8 +194,19 @@ def yushang_build_parser() -> argparse.ArgumentParser:
 def yushang_main(argv=None) -> int:
     """入口：`ari` 或 `ari tui` 进面板；其余走子命令。"""
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ("app", "window", "gui", "tk"):
+        from . import appwin
+        from . import webapp
+        if args[0] == "window":
+            return appwin.yushang_open_console_window(
+                [a for a in args[1:] if a != "--print"], print_only="--print" in args)
+        if args[0] == "tk":
+            return appwin.yushang_main(args[1:])
+        return webapp.yushang_main(args[1:])
+    yushang_has_command = any(not item.startswith("-") for item in args)
     if (args == [] or args[0] in ("tui", "panel")
-            or (args[0].startswith("-") and args[0] not in ("-h", "--help", "--version"))):
+            or (args[0].startswith("-") and args[0] not in ("-h", "--help", "--version")
+                and not yushang_has_command)):
         from . import tui as tui_mod
         return tui_mod.yushang_main(args[1:])
     return _yushang_cli_main(args)

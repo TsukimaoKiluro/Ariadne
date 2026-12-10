@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Ariadne · 账本面板</title>
+<style>
+  /* 直接从 dsh-plugin/client.js 的 .ari-* 样式搬过来：同一套 token，同一套字号 */
+  html, body { height: 100%; margin: 0; }
+  .ari-root {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #0b0f14;
+    color: #c9d1d9;
+    font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', 'Sarasa Mono SC', Consolas, 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .ari-head { padding: 10px 12px 6px; border-bottom: 1px solid #1e2a36; flex: 0 0 auto; }
+  .ari-banner {
+    margin: 0 0 6px;
+    font-family: inherit;
+    font-size: 10.5px;
+    line-height: 1.06;
+    color: #56b6c2;
+    white-space: pre;
+    overflow: hidden;
+    text-shadow: 0 0 12px rgba(86, 182, 194, 0.28);
+  }
+  .ari-meta { font-size: 10.5px; color: #7d8590; word-break: break-all; }
+  .ari-meta b { color: #c9d1d9; font-weight: 600; }
+  .ari-board { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 8px 12px 10px; white-space: pre; }
+  .ari-board::-webkit-scrollbar { width: 8px; height: 8px; }
+  .ari-board::-webkit-scrollbar-thumb { background: #22303f; border-radius: 4px; }
+  .ari-board::-webkit-scrollbar-corner { background: transparent; }
+  .ari-line { white-space: pre; word-break: normal; }
+  .t-text { color: #c9d1d9; }
+  .t-dim { color: #7d8590; }
+  .t-ok { color: #4ec97a; }
+  .t-err { color: #e06c75; }
+  .t-warn { color: #e5c07b; }
+  .t-magenta { color: #c678dd; }
+  .t-accent { color: #56b6c2; }
+  .t-id { color: #61afef; }
+  .t-info { color: #61afef; }
+  .t-user { color: #c678dd; }
+  .t-strike { color: #5c6773; text-decoration: line-through; }
+  .ari-sec { margin: 10px 0 3px; color: #56b6c2; letter-spacing: 0.12em; }
+  .ari-sec:first-child { margin-top: 0; }
+  .ari-sec span { color: inherit !important; }
+  .ari-legend { color: #7d8590; font-size: 10.5px; margin: 2px 0 6px; line-height: 1.8; white-space: pre-wrap !important; }
+  .ari-legend span { vertical-align: baseline; }
+  .ari-out { flex: 0 1 auto; max-height: 40%; min-height: 0; overflow: auto; padding: 6px 12px 8px;
+             border-top: 1px dashed #1e2a36; white-space: pre-wrap; font-size: 11px; color: #7d8590; }
+  .ari-out:empty { display: none; }
+  .ari-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-top: 1px solid #1e2a36;
+    background: #0e131a;
+  }
+  .ari-prompt { color: #56b6c2; flex: 0 0 auto; user-select: none; }
+  .ari-cmd { flex: 1 1 auto; min-width: 0; background: transparent; border: 0; outline: 0;
+             font: inherit; color: #c9d1d9; caret-color: #56b6c2; }
+  .ari-cmd::placeholder { color: #4b5563; }
+  .ari-pick { flex: 0 0 auto; max-width: 46%; background: #131a22; color: #7d8590;
+              border: 1px solid #1e2a36; border-radius: 3px; font: 10.5px inherit; padding: 2px 4px; }
+  .ari-hint { flex: 0 0 auto; color: #4b5563; font-size: 10.5px; }
+</style>
+</head>
+<body>
+<div class="ari-root">
+  <div class="ari-head">
+    <pre class="ari-banner" id="banner"></pre>
+    <div class="ari-meta">
+      <div>问题账本 · <b id="ws">—</b></div>
+      <div>ledger <b id="db">—</b></div>
+      <div>git <span id="git">—</span></div>
+    </div>
+  </div>
+  <div class="ari-board" id="board"></div>
+  <div class="ari-out" id="out"></div>
+  <div class="ari-foot">
+    <span class="ari-prompt">ari ›</span>
+    <input class="ari-cmd" id="cmd" autocomplete="off" spellcheck="false"
+           placeholder="w &lt;id&gt; · x &lt;id&gt; 证据 · p &lt;id&gt; archive 理由 · l &lt;path&gt; · h 帮助">
+    <select class="ari-pick" id="pick" title="切换工作区 / 项目"></select>
+    <span class="ari-hint">Enter · ↑↓</span>
+  </div>
+</div>
+
+<script>
+const BANNER = [
+  "█▀▀█ █▀▀▄ ▀█▀ █▀▀█ █▀▀▄ █▄ █ █▀▀▀",
+  "█▄▄█ █▄▄▀  █  █▀▀█ █  █ █ ▀█ █▀▀ ",
+  "▀  ▀ ▀  ▀ ▀▀▀ ▀  ▀ ▀▀▀  ▀  ▀ ▀▀▀▀"
+];
+document.getElementById("banner").textContent = BANNER.join("\n");
+
+const board = document.getElementById("board");
+const out = document.getElementById("out");
+const cmd = document.getElementById("cmd");
+const pick = document.getElementById("pick");
+const history = [];
+let cursor = -1;
+
+const SECTIONS = ["资源调配", "最近事件", "工作集", "因果树"];
+const LEGEND_HEADS = ["○", "◆", "✓"];
+
+function render(lines) {
+  const frag = document.createDocumentFragment();
+  for (const line of lines) {
+    const segs = line.segs || line.segments || [];
+    const row = document.createElement("div");
+    row.className = "ari-line";
+    if (line.class) {
+      for (const cls of String(line.class).split(/\s+/)) if (cls) row.classList.add(cls);
+    } else {
+      const head = (segs.length ? (segs[0].t ?? segs[0][0] ?? "") : "").trim();
+      if (SECTIONS.some((name) => head.startsWith(name))) row.classList.add("ari-sec");
+      else if (LEGEND_HEADS.some((glyph) => head.startsWith(glyph)) && segs.length > 3) row.classList.add("ari-legend");
+    }
+    if (segs.length === 0) row.textContent = " ";
+    for (const seg of segs) {
+      const text = Array.isArray(seg) ? seg[0] : (seg.t ?? "");
+      const tone = Array.isArray(seg) ? seg[1] : (seg.tone || "text");
+      const span = document.createElement("span");
+      span.className = "t-" + tone;
+      span.textContent = text;
+      const style = Array.isArray(seg) ? null : seg.style;
+      if (style) {
+        if (style.color) span.style.color = style.color;
+        if (style.background) span.style.background = style.background;
+        if (style.borderRadius) span.style.borderRadius = style.borderRadius;
+        if (style.padding) span.style.padding = style.padding;
+        if (style.textDecoration) span.style.textDecoration = style.textDecoration;
+      }
+      row.appendChild(span);
+    }
+    frag.appendChild(row);
+  }
+  board.replaceChildren(frag);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/panel", { cache: "no-store" });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    render(data.lines || []);
+    document.getElementById("ws").textContent = data.workspace || "—";
+    document.getElementById("db").textContent = data.db || "—";
+    document.getElementById("git").textContent = data.git || "—";
+  } catch (err) {
+    board.textContent = "× " + err.message;
+  }
+}
+
+async function loadProjects() {
+  try {
+    const data = await (await fetch("/api/projects", { cache: "no-store" })).json();
+    pick.replaceChildren();
+    for (const row of data.projects || []) {
+      const opt = document.createElement("option");
+      opt.value = JSON.stringify(row);
+      opt.textContent = `${row.project} · ${row.workspace} · ${row.total ?? 0} 节点`;
+      pick.appendChild(opt);
+    }
+  } catch (err) { /* 项目列表拿不到不影响主面板 */ }
+}
+
+pick.addEventListener("change", async () => {
+  try {
+    await fetch("/api/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(JSON.parse(pick.value)),
+    });
+    await refresh();
+  } catch (err) { /* ignore */ }
+});
+
+cmd.addEventListener("keydown", async (event) => {
+  if (event.key === "ArrowUp") {
+    if (cursor < 0) cursor = history.length;
+    if (cursor > 0) cursor -= 1;
+    cmd.value = history[cursor] || "";
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "ArrowDown") {
+    if (cursor >= 0 && cursor < history.length - 1) { cursor += 1; cmd.value = history[cursor]; }
+    else { cursor = history.length; cmd.value = ""; }
+    event.preventDefault();
+    return;
+  }
+  if (event.key !== "Enter") return;
+  const text = cmd.value.trim();
+  if (!text) return;
+  cmd.value = "";
+  history.push(text);
+  cursor = history.length;
+  try {
+    const data = await (await fetch("/api/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd: text }),
+    })).json();
+    out.textContent = "ari › " + text + "\n" + (data.output || "").trim();
+  } catch (err) {
+    out.textContent = "× " + err.message;
+  }
+  await refresh();
+});
+
+loadProjects();
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

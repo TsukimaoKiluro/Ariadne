@@ -65,7 +65,10 @@ check("未超时", scan["truncated"] is False)
 
 print("== 3. 列表全列：不截断 ==")
 rows = tui.yushang_picker_rows(scan)
-check("行数 = 工作区数 × 项目数", len(rows) == 3, len(rows))
+# 登记簿里的历史工作区也会入列，所以只断言「这三个都在」，不写死总行数
+scanned = {row["workspace"] for row in rows}
+check("三个工作区都在扫描结果里", {os.path.abspath(p) for p in made} <= scanned, sorted(scanned))
+check("行数不少于三个工作区", len(rows) >= 3, len(rows))
 many = {"workspaces": [], "truncated": False, "roots": [tmp]}
 for index in range(12):
     many["workspaces"].append({"workspace": os.path.join(tmp, "p%02d" % index),
