@@ -545,6 +545,7 @@ def yushang_act(core, boot, conn, args) -> dict:
             invariants=yushang_text(args.get("invariants")),
             severity=yushang_text(args.get("severity")).strip() or "med",
             created_by="human",
+            source=yushang_text(args.get("origin")).strip() or "human",
             project=yushang_text(args.get("project")).strip() or "default",
         )
         return {"action": action, "nodeId": new_id, "message": "added %s  %s" % (new_id, title)}

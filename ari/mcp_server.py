@@ -103,6 +103,8 @@ YUSHANG_TOOLS = [
             "invariants": {"type": "string", "description": "哪些行为不能变"},
             "severity": {"type": "string", "enum": ["low", "med", "high"]},
             "project": {"type": "string"},
+            "origin": {"type": "string", "enum": ["user", "ai", "scan"],
+                       "description": "这条是怎么来的：user=用户提出的要求（面板里标紫色），ai=AI 发现，scan=bootstrap 扫描"},
         }, ["title"]),
     },
     {
@@ -214,6 +216,8 @@ def yushang_call(conn, name, args):
             invariants=args.get("invariants") or "",
             severity=args.get("severity") or "med",
             created_by="ai",
+            source=args.get("origin") or "ai",
+            status="open" if args.get("origin") == "user" else "",
             project=args.get("project") or "default",
         )
         return "added %s  %s" % (nid, args["title"])

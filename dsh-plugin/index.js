@@ -429,6 +429,7 @@ async function yushangRpc(request, host) {
     const value = (op === 'snapshot' || op === 'node') && host.heat
       ? yushangDecorateHeat(raw, sessionId, host.heat, host.recent)
       : raw
+    if (op === 'snapshot') host.onSnapshot?.(value)
     hooks?.ok?.(op, scope, value)
     host.broadcast?.({ type: 'rpc', op, sessionId, nodeId: op === 'node' ? (args?.id ?? '') : '' })
     return yushangJson({ ok: true, value })
@@ -468,6 +469,7 @@ export function apply(ctx, config) {
     lastError: status.lastError,
     selfTest: status.selfTest,
     lastTool: status.lastTool ?? null,
+    promptLine: typeof promptState === 'object' && promptState !== null ? promptState.line : '',
     eventStreams: sinks.size,
     workspaces: status.workspaces,
     liveBridges: pool.paths(),
@@ -523,7 +525,44 @@ export function apply(ctx, config) {
     return state
   }
 
-  const host = { ctx, pool, options, hooks, heat, recent, broadcast }
+  const host = { ctx, pool, options, hooks, heat, recent, broadcast, onSnapshot: null }
+
+  // 把账本状态推进系统提示词：工具"可用"不会让人用，进提示词才会。
+  const promptState = { line: '' }
+  host.onSnapshot = (value) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value.nodes) === false) return
+    const counts = value.counts || {}
+    const activeIds = (value.active || []).map((node) => node.id)
+    const ledgerPath = value.ledger && value.ledger.db ? value.ledger.db : ''
+    promptState.line = [
+      '[账本 · ariadne]',
+      'workspace: ' + (value.workspace || ''),
+      'ledger: ' + ledgerPath +
+        ' · ACTIVE ' + (counts.active || 0) + (activeIds.length > 0 ? ' (' + activeIds.join(', ') + ')' : '') +
+        ' · NEXT ' + (value.next || []).length +
+        ' · BLOCKED ' + (counts.blocked || 0) +
+        ' · INBOX ' + ((value.inbox && value.inbox.count) || 0),
+      '口径：动手前先 ari_working_set（它就是这一轮的上下文边界）；用户提出的要求用 ari_add_node(origin="user") 入账（面板标紫 ◆）；' +
+        '要并行就 ari_claim / ari_release（active 可以多条）；做完用 ari_resolve_node 带 evidence，verified 没证据不成立。',
+    ].join('\n')
+  }
+  ctx.inject(['systemPrompt'], (scope) => {
+    const service = scope.get('systemPrompt')
+    if (service === undefined || typeof service.section !== 'function') return
+    let order = 900
+    try {
+      const base = service.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX')
+      if (Number.isFinite(base)) order = base + 60
+    } catch {
+      /* 没有这个锚点就用默认值 */
+    }
+    scope.effect(() => service.section({
+      name: 'ariadne:ledger',
+      order,
+      text: () => promptState.line,
+      interpolate: false,
+    }), 'ariadne: prompt section')
+  })
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     const sessionId = String(session?.id ?? '')
