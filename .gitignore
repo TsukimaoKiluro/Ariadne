@@ -1,6 +1,7 @@
-.ariadne/
 data/*.db
 data/*.db-wal
 data/*.db-shm
 __pycache__/
 *.pyc
+.ariadne/*-wal
+.ariadne/*-shm
