@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ariadne 问题账本",
+    "description": "把 Ariadne 问题账本接进 DeepSeek​​​​ Harness，一个工作区一个账本：账本位置由 ari.core 自己解析（.ariadne/ledger.db，向上找、必要时在工作区新建），换工作区就是换账本。打开方式：右侧栏点「问题账本」（和 文件 / 浏览器 / 终端 同一排标签）。界面是纯命令行终端，没有任何按钮或可点击的行：底部 ❯ 提示符输入 help 看全部命令（ls / tree / show / work / accept / resolve / verify / prune / restore / pull / add / git / refresh / clear），操作全部通过命令完成。每条枝带 git 三态标记：✓ 已提交、~ 提交后改过、· 从未提交——由 HEAD 里的账本快照与当前库逐节点比对算出；标题下汇总 git 分支、HEAD、committed N/M 与 dirty。账本由插件的 Python 桥进程经项目自己的 ari.core 读写，通过 /api/ariadne/rpc 暴露给界面；写入同样调用 ari.core，和 CLI、MCP 工具共用一条代码路径。账本只在本机读写，不外发。激活自检写在 %TEMP%\\dsh-ariadne-ready.json。关掉插件只移除标签与路由，账本数据留在各工作区。"
+  }
+}

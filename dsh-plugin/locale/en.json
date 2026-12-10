@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ariadne issue ledger",
+    "description": "Connects the Ariadne issue ledger to DeepSeek​​​​ Harness, one ledger per workspace: ari.core resolves the ledger itself (.ariadne/ledger.db, walking up and creating one inside the workspace when needed), so switching workspaces switches ledgers. Open it from the Issue ledger tab in the right sidebar, next to Files, Browser and Terminal. The panel is a command-line terminal with no buttons and no clickable rows: type help at the ❯ prompt for the command list (ls / tree / show / work / accept / resolve / verify / prune / restore / pull / add / git / refresh / clear) and operate the ledger entirely from there. Every node carries a git mark — ✓ committed, ~ changed since the commit, · never committed — computed by comparing each row against the ledger snapshot stored in HEAD, and the header summarises branch, HEAD, committed N/M and dirty state. The panel reads and writes through the project's own Python core in a bridge process exposed on /api/ariadne/rpc; no state logic or path rule is duplicated in JavaScript. The ledger is only read or written locally. Activation writes a readiness probe to %TEMP%\\dsh-ariadne-ready.json. Turning the plugin off removes only the tab and the route."
+  }
+}

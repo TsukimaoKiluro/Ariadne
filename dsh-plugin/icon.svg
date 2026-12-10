@@ -1,0 +1,8 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ariadneIconTitle">
+  <title id="ariadneIconTitle">Ariadne issue ledger</title>
+  <path d="M18 30.5 V17.6" stroke="#2F7D6B" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M18 23.4 C14.6 22.1 12.1 19.2 11.5 14.9" stroke="#2F7D6B" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M18 20.2 C21 19.1 23.1 16.9 24.2 13.8" stroke="#2F7D6B" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="11.4" cy="13.4" r="2.5" fill="#2F7D6B"/>
+  <circle cx="24.6" cy="12.4" r="2.5" fill="#C2783C"/>
+</svg>

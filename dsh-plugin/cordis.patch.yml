@@ -1,0 +1,11 @@
+# Bundle patch layer for dsh-ariadne.
+# One Host row: it mounts the Ariadne bridge (Python stdio JSON) and serves
+# /api/ariadne/rpc + /api/ariadne/health on the Connection channel.
+# 一个工作区一个账本，路径由 ari.core 自己解析（.ariadne/ledger.db 等），
+# 插件只负责把当前会话的工作区交给它。
+- insert:
+    - id: ariadne
+      name: dsh-ariadne
+      config:
+        ariSource: F:/Ariadne-分枝管理
+        fallbackWorkspace: F:/Ariadne-分枝管理

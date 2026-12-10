@@ -1,0 +1,61 @@
+{
+  "project": "Ariadne 问题账本",
+  "workspace": "F:\\Ariadne-分枝管理",
+  "updated_at": "2026-12-10",
+  "state": {
+    "ledger": ".ariadne/ledger.db（按工作区解析；老 data/ariadne.db 保留为备份）",
+    "mcp": "已注册 ~/.dsh/cordis.patch.yml（id: ariadne-mcp，13 工具，无固定 DB 绑定）",
+    "tests": "test_workspace 10 断言 / test_e2e / test_mcp 全绿",
+    "plugin": "dsh-plugin/ → dsh-ariadne 0.6.0（desktop profile 行 include:ariadne）：Host 半把工作区交给 ari.core 解析账本，网页半是右栏纯命令行终端；工具调用经 SSE 实时刷新，节点带 git 三态徽标（✔HEAD/±HEAD/＋/⚠/→）与 AI 热度",
+    "mcp_cwd": "~/.dsh/cordis.patch.yml 的 ariadne-mcp 行加了 cwd: F:\\Ariadne-分枝管理，否则 MCP 在 profile 目录里解析出另一个账本（备份 cordis.patch.yml.bak-ariadne-cwd-*）",
+    "restart_needed": "MCP 进程需重启才会用新的解析逻辑（本会话仍持有旧环境变量）"
+  },
+  "tasks": [
+    {
+      "task": "问题账本 MVP",
+      "files": [
+        "ari/core.py",
+        "ari/cli.py",
+        "ari/mcp_server.py",
+        "tests/test_e2e.py"
+      ],
+      "verify": "ALL PASS"
+    },
+    {
+      "task": "老项目接入 bootstrap + INBOX",
+      "files": [
+        "ari/bootstrap.py"
+      ],
+      "verify": "ALL PASS"
+    },
+    {
+      "task": "账本按工作区隔离",
+      "files": [
+        "ari/core.py",
+        "ari/cli.py",
+        "ari/mcp_server.py",
+        "tests/test_workspace.py"
+      ],
+      "verify": "ALL PASS；迁移 14 节点一致",
+      "rollback": "YUSHANG_ARI_DB 指回 data/ariadne.db"
+    },
+    {
+      "task": "DSH 插件：右栏标签页 + 一个工作区一个账本",
+      "files": [
+        "dsh-plugin/index.js",
+        "dsh-plugin/client.js",
+        "dsh-plugin/bridge/ariadne_bridge.py",
+        "dsh-plugin/cordis.patch.yml",
+        "dsh-plugin/tests/bridge_smoke.py"
+      ],
+      "method": "Host 半按 sessionId 取 Session.header.cwd 当工作区，交给 ari.core.yushang_resolve_ledger 解析账本并原样回报 db/workspace/source；一个工作区一个桥进程；子进程不设 YUSHANG_ARI_DB。网页半用 sidebarRightTabs.register + sidebar.right.pane.tab/.title 挂到右栏，和 文件/浏览器/终端 同一体系",
+      "verify": "ready.json：ledger=F:\\Ariadne-分枝管理\\.ariadne\\ledger.db source=arg:workspace+walkup，selfTest 200/15 节点；inspect：pane.tab 与 pane.tab.title 都有 key=ariadne；tests/bridge_smoke.py 20 项 + tests/git_smoke.py 14 项 ALL PASS（新工作区 → .ariadne/ledger.db、两工作区互不干扰、git committed/modified/untracked 三态）",
+      "decision": "账本路径不在 JS 里复刻：插件只传工作区，解析规则只有引擎一份"
+    }
+  ],
+  "conventions": {
+    "one_workspace_one_ledger": "解析顺序 db > env > workspace > 向上找 .ariadne/ > 老 data/ > 项目标记新建 > home 兜底",
+    "never_delete": "剪枝只改状态 + 留 reason",
+    "verify_gate": "resolved != verified，verified 必须有 evidence"
+  }
+}
