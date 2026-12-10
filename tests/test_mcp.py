@@ -61,9 +61,9 @@ def main():
           by_id.get(1, {}).get("result", {}).get("serverInfo", {}).get("name") == "ariadne",
           by_id.get(1))
     tools = by_id.get(2, {}).get("result", {}).get("tools", [])
-    check("tools/list 15 个工具", len(tools) == 15, len(tools))
+    check("tools/list 21 个工具", len(tools) == 21, len(tools))
     names = {t.get("name") for t in tools}
-    check("并发相关的工具在位", {"ari_claim", "ari_release"} <= names, sorted(names))
+    check("并发与溯源工具在位", {"ari_claim", "ari_release", "ari_who", "ari_link_file", "ari_check_files", "ari_lease", "ari_leases", "ari_lease_release"} <= names, sorted(names))
     check("每个工具都能带 workspace", all(
         "workspace" in (t.get("inputSchema") or {}).get("properties", {}) for t in tools))
     check("add_node 成功", not by_id.get(3, {}).get("result", {}).get("isError", True),

@@ -101,6 +101,20 @@ ari_restore / ari_tree / ari_find / ari_stats。
 为什么不让 AI 从零建树：它会给你 200 个"建议重构"，你既不会做，也不敢删。
 扫描给骨架，AI 只在做具体任务时补语义层，且补出来的只是候选。
 
+## 叶规则（硬约束）
+
+AI 只能在**叶**（没有活的子节点的节点）里干活。目标还有子节点时 `work` / `claim` 直接拒绝，并给出补救路径：
+先确定它归属的根（一路上溯到没有父节点的节点），再用 `ari add` / `ari_add_node` 切出一个具体、可验收的叶，
+然后 `claim` 那个叶。
+
+```
+只在叶里工作。n0001 有 2 个活的子节点（n0002 …），它是一根枝，不是一个可交付的点。
+正确做法：先确定它归属的根，再用 ari_add_node 在根或它的枝下新建一个具体、可验收的叶，然后 claim 那个新叶。
+```
+
+判定在引擎里（`yushang_require_leaf`），CLI / MCP / 面板 / 桥四个入口同一套；`working_set` 的 NEXT 只列叶。
+子节点全部归档后，父节点重新成为叶。
+
 ## 工作流契约（写进每次会话开头）
 
     ari ws  → 只做 ACTIVE 那一个 → 改 acceptance 覆盖的最小面 → 不动 invariants
@@ -110,3 +124,11 @@ ari_restore / ari_tree / ari_find / ari_stats。
 
     python tests\test_e2e.py     # 26 项语义断言
     python tests\test_mcp.py     # 真起 MCP 进程收发 JSON-RPC
+
+## 许可与署名
+
+MIT（见 [LICENSE](LICENSE)）。**商业使用免费**，没有席位费、没有付费许可证。
+
+分支、衍生版本、二次开发与商业再分发，只要求一件事：保留 [NOTICE](NOTICE) 里的署名——
+注明来源仓库 <https://github.com/TsukimaoKiluro/Ariadne> 与许可协议 MIT，
+改过源码就写「基于 Ariadne 修改」。详见 [COMMERCIAL.md](COMMERCIAL.md)。

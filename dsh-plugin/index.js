@@ -13,7 +13,9 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { yushangLeafGate } from './leaf-gate.js'
+import { yushangLeaseGate } from './lease-gate.js'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +27,7 @@ const YUSHANG_ALLOWED_OPS = new Set(['ping', 'snapshot', 'node', 'activity', 'ac
 const YUSHANG_DEFAULT_TIMEOUT_MS = 20000
 const YUSHANG_READY_FILE = join(tmpdir(), 'dsh-ariadne-ready.json')
 const YUSHANG_TOOL_PATTERN = /^(mcp__[a-z0-9._-]+__)?ari_/i
-const YUSHANG_HEAT_WINDOW = 5
+const YUSHANG_HEAT_WINDOW = 8
 const YUSHANG_RECENT_MS = 120000
 
 /** 从工具参数里取出它动的是哪个枝（node_id / parent_id / merged_into）。 */
@@ -49,7 +51,7 @@ function yushangNodeIdFromArgs(raw) {
 /**
  * 给快照的每个节点加热度：
  *   turnDelta = 当前轮 - 最后一次动它的轮（null = 从没动过）
- *   heat      = 1 - clamp(turnDelta / 5)，本轮=1（绿），≥5 轮=0（灰）
+ *   heat      = 1 - clamp(turnDelta / 8)，本轮=1（绿），逐轮变暗，≥8 轮=0（灰）
  *   working   = 本轮就在这个节点上工作
  */
 export function yushangHeatNode(node, state) {
@@ -77,7 +79,14 @@ export function yushangDecorateHeat(snapshot, sessionId, heat, recent) {
       node.recent = typeof touchedAt === 'number' && (now - touchedAt) < YUSHANG_RECENT_MS
       if (node.working) workingNode = node.id
     }
-    snapshot.heat = { turn, window: YUSHANG_HEAT_WINDOW, workingNode, sessionId, recentMs: YUSHANG_RECENT_MS }
+    snapshot.heat = {
+      turn,
+      window: YUSHANG_HEAT_WINDOW,
+      workingNode,
+      sessionId,
+      model: state ? (state.model || '') : '',
+      recentMs: YUSHANG_RECENT_MS,
+    }
     return snapshot
   }
   yushangHeatNode(snapshot, state)
@@ -429,7 +438,10 @@ async function yushangRpc(request, host) {
     const value = (op === 'snapshot' || op === 'node') && host.heat
       ? yushangDecorateHeat(raw, sessionId, host.heat, host.recent)
       : raw
-    if (op === 'snapshot') host.onSnapshot?.(value)
+    if (op === 'snapshot') {
+      host.onSnapshot?.(value)
+      host.onSnapshotLeases?.(value)
+    }
     hooks?.ok?.(op, scope, value)
     host.broadcast?.({ type: 'rpc', op, sessionId, nodeId: op === 'node' ? (args?.id ?? '') : '' })
     return yushangJson({ ok: true, value })
@@ -519,7 +531,7 @@ export function apply(ctx, config) {
   const heatOf = (sessionId) => {
     let state = heat.get(sessionId)
     if (state === undefined) {
-      state = { turn: 0, last: new Map() }
+      state = { turn: 0, last: new Map(), model: '' }
       heat.set(sessionId, state)
     }
     return state
@@ -542,10 +554,200 @@ export function apply(ctx, config) {
         ' · NEXT ' + (value.next || []).length +
         ' · BLOCKED ' + (counts.blocked || 0) +
         ' · INBOX ' + ((value.inbox && value.inbox.count) || 0),
-      '口径：动手前先 ari_working_set（它就是这一轮的上下文边界）；用户提出的要求用 ari_add_node(origin="user") 入账（面板标紫 ◆）；' +
-        '要并行就 ari_claim / ari_release（active 可以多条）；做完用 ari_resolve_node 带 evidence，verified 没证据不成立。',
+      '流程（硬规则，按顺序做，不许跳步）：',
+      '  STEP 1  ari_working_set —— 每轮第一件事。不调就开始干活 = 违规。',
+      '  STEP 2  这一轮要动的东西不在树里？ari_add_node 建叶；用户提的需求一律 origin="user"（面板 ◆）。',
+      '          归属不清就新建根，别硬挂在相关度低的父节点下面。',
+      '  STEP 3  ari_open_work <叶ID>（并行才用 ari_claim）。没有 ACTIVE 叶之前，写文件会被直接拒绝。',
+      '  STEP 4  动文件前先 ari_lease "<路径>" 申请租约（同一模型持有），写完 ari_lease_release；',
+      '          没有自己的租约，write/edit/delete 会被直接拒绝。',
+      '          然后只改该叶 acceptance 覆盖的最小面，不碰 invariants，不顺手改别的。',
+      '  STEP 5  ari_resolve_node 带 evidence（命令 + 字面输出 + 文件行号）；没证据只能算 resolved，不许标 verified。',
+      '  铁律：已写入的子叶不可重命名、不可删除——要改语义就新建叶并用 spawns 连过去，作废走 prune archive/defer/merge。',
+      '闸：write / edit / apply_patch / delete 类和 shell 类工具，在「没有 ACTIVE 叶」或「ACTIVE 还有活子节点」时被 ariadne 拒绝；',
+      '    被拒时按提示补 STEP 2/3 再重发，不许换条路径（换工具、写临时目录、起后台进程）绕过。',
     ].join('\n')
   }
+
+  // 租约门槛（硬规则）：写 / 改 / 删文件之前必须先拿到租约。
+  // 用 ToolsService.guard（同步判定）：被别的模型占着就直接拒绝，理由里带持有者和剩余等待时间。
+  // 自己是持有者时放行，并在后台把租约续上（异步 RPC，不阻塞工具）。
+  const YUSHANG_WRITE_TOOLS = new Set([
+    'write', 'edit', 'apply_patch', 'str_replace', 'notebook_edit',
+    'delete_file', 'move_file', 'rename_file',
+  ])
+  const YUSHANG_LEASE_TTL_MS = 60 * 1000
+  // 模型写完就自己放手：留 8 秒宽限给连续写同一文件，之后自动释放（TTL 60s 只是兜底）。
+  const YUSHANG_LEASE_AUTO_MS = 8000
+  const leaseTimers = new Map()
+  const readActiveDoc = () => {
+    try {
+      return JSON.parse(readFileSync(join(tmpdir(), 'dsh-ariadne-active.json'), 'utf8'))
+    } catch {
+      return null
+    }
+  }
+  const readFileSyncPath = () => join(tmpdir(), 'dsh-ariadne-leases.json')
+  const leases = new Map()   // abs-path(lower) -> { model, until, raw }
+
+  const leaseKey = (target) => {
+    const base = options.fallbackWorkspace || ''
+    const abs = target.startsWith('/') || /^[A-Za-z]:[\\/]/.test(target)
+      ? target
+      : base + '/' + target
+    return abs.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  }
+  const leasePathOf = (exec) => {
+    let args = exec !== null && typeof exec === 'object' ? exec.arguments : null
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args) } catch { args = null }
+    }
+    if (args === null || typeof args !== 'object') return ''
+    for (const key of ['file_path', 'path', 'target_file', 'notebook_path', 'destination']) {
+      const value = args[key]
+      if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    }
+    return ''
+  }
+  // 目录租约覆盖子树：key 是任一方为另一方的前缀即冲突
+  const leaseSnapshot = () => {
+    try {
+      const parsed = JSON.parse(readFileSync(readFileSyncPath(), 'utf8'))
+      return Array.isArray(parsed.leases) ? parsed.leases : []
+    } catch {
+      return []
+    }
+  }
+
+  // 同步读桥落盘的租约快照（guard 是同步的，不能等 RPC）。
+  const leaseHolder = (key) => {
+    try {
+      const raw = readFileSync(readFileSyncPath(), 'utf8')
+      const parsed = JSON.parse(raw)
+      const list = Array.isArray(parsed.leases) ? parsed.leases : []
+      const now2 = Date.now()
+      for (const item of list) {
+        const held = leaseKey(item.path || '')
+        if (held === '') continue
+        const until = now2 + Math.max(0, Number(item.remaining) || 0) * 1000
+        if (until <= now2) continue
+        if (key === held || key.startsWith(held + '/') || held.startsWith(key + '/')) {
+          return [held, { model: item.model || '', until, raw: item.path || '' }]
+        }
+      }
+    } catch {
+      /* 没有快照就退回内存缓存 */
+    }
+    const now = Date.now()
+    for (const [held, info] of leases) {
+      if (info.until <= now) { leases.delete(held); continue }
+      if (key === held || key.startsWith(held + '/') || held.startsWith(key + '/')) return [held, info]
+    }
+    return null
+  }
+  const leaseRefresh = (value) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value.leases) === false) return
+    leases.clear()
+    for (const item of value.leases) {
+      const key = leaseKey(item.path || '')
+      if (key !== '') {
+        leases.set(key, {
+          model: item.model || '',
+          until: Date.now() + Math.max(1, Number(item.remaining) || YUSHANG_LEASE_TTL_MS / 1000) * 1000,
+          raw: item.path || '',
+        })
+      }
+    }
+  }
+  host.onSnapshotLeases = leaseRefresh
+
+  const modelOfSession = (sessionId) => (heat.get(sessionId) || {}).model || ''
+
+  // 命令行也是写通道：命令里出现被占用的路径就拦（子串匹配，宁可多拦）。
+  const YUSHANG_SHELL_TOOLS = new Set(['pwsh', 'bash', 'shell', 'run_code', 'powershell'])
+  const shellCommandOf = (exec) => {
+    let args = exec !== null && typeof exec === 'object' ? exec.arguments : null
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args) } catch { args = null }
+    }
+    if (args === null || typeof args !== 'object') return ''
+    for (const key of ['command', 'script', 'code', 'cmd']) {
+      const value = args[key]
+      if (typeof value === 'string' && value.trim() !== '') return value
+    }
+    return ''
+  }
+
+  ctx.inject(['tools'], (scope) => {
+    const service = scope.get('tools')
+    if (service === undefined || typeof service.guard !== 'function') return
+    scope.effect(() => service.guard((exec) => {
+      if (exec === null || typeof exec !== 'object') return undefined
+      if (process.env.YUSHANG_LEAF_GATE !== 'off') {
+        const writes = YUSHANG_WRITE_TOOLS.has(exec.name) || YUSHANG_SHELL_TOOLS.has(exec.name)
+        if (writes) {
+          const refusal = yushangLeafGate(readActiveDoc(), options.fallbackWorkspace)
+          if (refusal !== null) return { reason: refusal }
+        }
+      }
+      if (YUSHANG_SHELL_TOOLS.has(exec.name)) {
+        const command = shellCommandOf(exec)
+        if (command === '') return undefined
+        const lowered = command.replace(/\\/g, '/').toLowerCase()
+        const mine = modelOfSession(exec.agent && exec.agent.id ? String(exec.agent.id) : '')
+        const snap = leaseSnapshot()
+        for (const item of snap) {
+          const held = leaseKey(item.path || '')
+          if (held === '' || (item.model || '') === '' || item.model === mine) continue
+          const needle = (item.path || '').replace(/\\/g, '/').toLowerCase()
+          if (needle !== '' && lowered.includes(needle)) {
+            return {
+              reason: '需要先拿资源租约：命令里出现 ' + item.path + '，它正被 ' + item.model +
+                ' 占用（约 ' + Math.max(1, Number(item.remaining) || 0) + ' 秒后自动释放）。',
+            }
+          }
+        }
+        return undefined
+      }
+      if (YUSHANG_WRITE_TOOLS.has(exec.name) === false) return undefined
+      const target = leasePathOf(exec)
+      if (target === '') return undefined
+      const sessionId = exec.agent && exec.agent.id ? String(exec.agent.id) : ''
+      const model = modelOfSession(sessionId)
+      const key = leaseKey(target)
+      if (process.env.YUSHANG_LEASE_REQUIRED !== 'off') {
+        const leaseRefusal = yushangLeaseGate(leaseSnapshot(), target, model)
+        if (leaseRefusal !== null) return { reason: leaseRefusal }
+      }
+      const held = leaseHolder(key)
+      if (held !== null && held[1].model !== '' && held[1].model !== model) {
+        const wait = Math.max(1, Math.round((held[1].until - Date.now()) / 1000))
+        return {
+          reason: '需要先拿资源租约：' + target + ' 正被 ' + held[1].model +
+            ' 占用（约 ' + wait + ' 秒后自动释放）。等它释放，或先 ari_lease_release 让它放手。',
+        }
+      }
+      // 空闲或本来就是自己：记账 + 后台续租（不阻塞本次工具）
+      leases.set(key, { model, until: Date.now() + YUSHANG_LEASE_TTL_MS, raw: target })
+      Promise.resolve(yushangRpc('lease_acquire', {
+        path: target, model, nodeId: '', sessionId,
+        root: options.fallbackWorkspace || '',
+      }, sessionId)).catch(() => {})
+      // 自动放手：宽限期到点就释放自己这份，别人不用等满 60 秒。
+      const previous = leaseTimers.get(key)
+      if (previous !== undefined) clearTimeout(previous)
+      leaseTimers.set(key, setTimeout(() => {
+        leaseTimers.delete(key)
+        Promise.resolve(yushangRpc('lease_release', {
+          path: target, model, force: false, root: options.fallbackWorkspace || '',
+        }, sessionId)).catch(() => {})
+        const held = leases.get(key)
+        if (held !== undefined && held.model === model) leases.delete(key)
+      }, YUSHANG_LEASE_AUTO_MS))
+      return undefined
+    }), 'ariadne: lease guard')
+  })
+
   ctx.inject(['systemPrompt'], (scope) => {
     const service = scope.get('systemPrompt')
     if (service === undefined || typeof service.section !== 'function') return
@@ -569,6 +771,11 @@ export function apply(ctx, config) {
     if (sessionId === '') return
     if (event.type === 'turn/start') {
       heatOf(sessionId).turn = Number(event.data?.turn ?? 0)
+      return
+    }
+    if (event.type === 'assistant/message') {
+      const model = event.data?.source?.model
+      if (typeof model === 'string' && model !== '') heatOf(sessionId).model = model
       return
     }
     if (event.type !== 'tool/call') return

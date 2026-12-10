@@ -48,12 +48,29 @@ CREATE TABLE IF NOT EXISTS yushang_edges (
 
 CREATE INDEX IF NOT EXISTS idx_yushang_edges_to ON yushang_edges(to_id);
 
+-- 节点与文件的关联。核心原则：路径只是提示，身份是内容。
+-- blob=gitsha（已跟踪时）, sha=内容 sha1, snippet=命中行附近的文本（重定位用）。
+-- state: ok | modified | moved | missing；链接永不因为文件变动而删除。
+CREATE TABLE IF NOT EXISTS yushang_node_files (
+    node_id    TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    blob       TEXT NOT NULL DEFAULT '',
+    sha        TEXT NOT NULL DEFAULT '',
+    snippet    TEXT NOT NULL DEFAULT '',
+    state      TEXT NOT NULL DEFAULT 'ok',
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    checked_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (node_id, path)
+);
+
 CREATE TABLE IF NOT EXISTS yushang_events (
     seq     INTEGER PRIMARY KEY AUTOINCREMENT,
     ts      TEXT NOT NULL,
     node_id TEXT,
     action  TEXT NOT NULL,
     actor   TEXT NOT NULL DEFAULT 'human',
+    model   TEXT NOT NULL DEFAULT '',
     payload TEXT NOT NULL DEFAULT '{}'
 );
 
@@ -63,7 +80,13 @@ CREATE INDEX IF NOT EXISTS idx_yushang_events_node ON yushang_events(node_id);
 # 老库升级用：列名 -> 建列语句
 YUSHANG_MIGRATIONS = {
     "source": "ALTER TABLE yushang_nodes ADD COLUMN source TEXT NOT NULL DEFAULT 'human'",
+    "seq": "ALTER TABLE yushang_nodes ADD COLUMN seq INTEGER NOT NULL DEFAULT 0",
     "fingerprint": "ALTER TABLE yushang_nodes ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
+}
+
+# 事件表的加法式迁移（谁产出的：人 / 哪个模型）
+YUSHANG_EVENT_MIGRATIONS = {
+    "model": "ALTER TABLE yushang_events ADD COLUMN model TEXT NOT NULL DEFAULT ''",
 }
 
 

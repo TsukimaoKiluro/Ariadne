@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
 from . import bootstrap as boot
+from . import files as files_mod
+from . import leases as leases_mod
 from .core import (
     YUSHANG_MAX_DEPTH,
     YUSHANG_SEVERITIES,
@@ -31,6 +34,7 @@ from .core import (
     yushang_set_status,
     yushang_spawn_candidates,
     yushang_stats,
+    yushang_who,
     yushang_working_set,
 )
 
@@ -107,6 +111,36 @@ def yushang_build_parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("restore", parents=[common], help="撤销剪枝/休眠")
     rs.add_argument("node")
 
+    le = sub.add_parser("lease", parents=[common], help="申请文件/目录租约（写前必须）")
+    le.add_argument("path")
+    le.add_argument("--model", default="")
+    le.add_argument("--node", default="")
+    le.add_argument("--ttl", type=int, default=60)
+    le.add_argument("--root", default=".")
+
+    les = sub.add_parser("leases", parents=[common], help="看谁占着哪些文件")
+
+    ul = sub.add_parser("unlease", parents=[common], help="释放租约")
+    ul.add_argument("path")
+    ul.add_argument("--model", default="")
+    ul.add_argument("--force", action="store_true")
+    ul.add_argument("--root", default=".")
+
+    fl = sub.add_parser("file", parents=[common], help="把节点关联到一个文件")
+    fl.add_argument("node")
+    fl.add_argument("path")
+    fl.add_argument("--root", default=".")
+
+    fls = sub.add_parser("files", parents=[common], help="列出文件关联与状态")
+    fls.add_argument("node", nargs="?", default="")
+
+    ck = sub.add_parser("checkfiles", parents=[common], help="体检：重解析所有文件关联")
+    ck.add_argument("--root", default=".")
+
+    wh = sub.add_parser("who", parents=[common], help="溯源：谁 / 哪个模型做了什么")
+    wh.add_argument("node", nargs="?", default="")
+    wh.add_argument("--limit", type=int, default=20)
+
     st = sub.add_parser("status", parents=[common], help="直接改状态")
     st.add_argument("node")
     st.add_argument("value")
@@ -115,6 +149,30 @@ def yushang_build_parser() -> argparse.ArgumentParser:
     fnd.add_argument("query")
 
     sub.add_parser("stats", parents=[common], help="统计")
+
+    dash = sub.add_parser("dash", parents=[common], help="一屏看板：计数 + 树 + 租约 + 图例")
+    dash.add_argument("--root", default="")
+    dash.add_argument("--depth", type=int, default=0)
+    dash.add_argument("--all", action="store_true")
+    dash.add_argument("--limit", type=int, default=8)
+
+    lc = sub.add_parser("license", parents=[common], help="授权：status/activate/check/issue")
+    lc.add_argument("action", nargs="?", default="status",
+                    choices=["status", "activate", "check", "issue"])
+    lc.add_argument("path", nargs="?", default="")
+    lc.add_argument("--holder", default="")
+    lc.add_argument("--seats", type=int, default=1)
+    lc.add_argument("--days", type=int, default=3650)
+
+    sv = sub.add_parser("serve", parents=[common], help="本机常驻端点：start/stop/status/autostart/install")
+    sv.add_argument("action", nargs="?", default="status",
+                    choices=["start", "stop", "status", "autostart", "install"])
+    sv.add_argument("value", nargs="?", default="", choices=["", "on", "off"])
+    sv.add_argument("--port", type=int, default=8770)
+
+    mh = sub.add_parser("mcp-http", parents=[common], help="前台跑 HTTP MCP 端点（调试用）")
+    mh.add_argument("--host", default="127.0.0.1")
+    mh.add_argument("--port", type=int, default=8770)
 
     ex = sub.add_parser("export", parents=[common], help="导出 markdown")
     ex.add_argument("-o", "--out", default="")
@@ -134,6 +192,16 @@ def yushang_build_parser() -> argparse.ArgumentParser:
 
 
 def yushang_main(argv=None) -> int:
+    """入口：`ari` 或 `ari tui` 进面板；其余走子命令。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if (args == [] or args[0] in ("tui", "panel")
+            or (args[0].startswith("-") and args[0] not in ("-h", "--help", "--version"))):
+        from . import tui as tui_mod
+        return tui_mod.yushang_main(args[1:])
+    return _yushang_cli_main(args)
+
+
+def _yushang_cli_main(argv=None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -166,6 +234,62 @@ def yushang_main(argv=None) -> int:
                                    detail=ns.detail, acceptance=ns.accept, invariants=ns.inv,
                                    severity=ns.severity, project=project or "default")
             print("added %s  %s" % (nid, ns.title))
+
+        elif ns.cmd == "dash":
+            print(yushang_render_dash(conn, ns.root, ns.depth, ns.all, project, ns.limit))
+
+        elif ns.cmd == "license":
+            from . import licensing as licensing_mod
+            if ns.action == "activate":
+                if not ns.path:
+                    print("用法：ari license activate <license.json>")
+                else:
+                    try:
+                        payload = licensing_mod.yushang_activate(ns.path)
+                        print("已激活：%s / %s / 到期 %s"
+                              % (licensing_mod.YUSHANG_KINDS[payload["kind"]], payload["holder"],
+                                 time.strftime("%Y-%m-%d", time.localtime(int(payload["expires"])))))
+                    except licensing_mod.YushangLicenseError as failure:
+                        print("激活失败：%s" % failure)
+                        return 1
+            elif ns.action == "check":
+                payload = licensing_mod.yushang_current()
+                if payload is not None:
+                    print("OK %s" % payload["kind"])
+                else:
+                    print("NO_LICENSE")
+                    return 1
+            else:
+                print(licensing_mod.yushang_render_status())
+
+        elif ns.cmd == "serve":
+            from . import service as service_mod
+            if ns.action == "start":
+                result = service_mod.yushang_start(ns.port, ns.workspace)
+                print("端点已起：%s  pid %s" % (result.get("url"), result.get("pid"))
+                      if result.get("ok") else result.get("error"))
+            elif ns.action == "stop":
+                result = service_mod.yushang_stop()
+                print("已停" if result.get("ok") else result.get("error"))
+            elif ns.action == "autostart":
+                result = service_mod.yushang_autostart(ns.value != "off", ns.port)
+                print("开机自启 %s" % ("开" if ns.value != "off" else "关")
+                      if result.get("ok") else result.get("error"))
+            elif ns.action == "install":
+                result = service_mod.yushang_client_configs(ns.port, ns.workspace)
+                print("通用配置：%s" % result["generic"])
+                for path in result["clients"]:
+                    print("已合并：  %s" % path)
+                if not result["clients"]:
+                    print("没找到桌面客户端配置，用通用那份手动填")
+                print("HTTP：    %s" % result["http"])
+            else:
+                print(service_mod.yushang_format_status(service_mod.yushang_status()))
+
+        elif ns.cmd == "mcp-http":
+            from . import mcp_http as mcp_http_mod
+            conn.close()
+            return mcp_http_mod.yushang_serve_http(ns.host, ns.port, ns.workspace)
 
         elif ns.cmd == "tree":
             print(yushang_render_tree(conn, ns.root or ns.root_flag, ns.depth, ns.all, project))
@@ -203,6 +327,28 @@ def yushang_main(argv=None) -> int:
 
         elif ns.cmd == "restore":
             print(yushang_restore(conn, ns.node))
+
+        elif ns.cmd == "lease":
+            print(leases_mod.yushang_acquire(conn, ns.path, ns.model, ns.node,
+                                             "", ns.ttl, ns.root))
+
+        elif ns.cmd == "leases":
+            print(leases_mod.yushang_render_leases(conn))
+
+        elif ns.cmd == "unlease":
+            print(leases_mod.yushang_release(conn, ns.path, ns.model, ns.force, ns.root))
+
+        elif ns.cmd == "file":
+            print(files_mod.yushang_link_file(conn, ns.node, ns.path, ns.root))
+
+        elif ns.cmd == "files":
+            print(files_mod.yushang_render_files(conn, ns.node))
+
+        elif ns.cmd == "checkfiles":
+            print(files_mod.yushang_check_files(conn, ns.root))
+
+        elif ns.cmd == "who":
+            print(yushang_who(conn, ns.node, ns.limit))
 
         elif ns.cmd == "status":
             print(yushang_set_status(conn, ns.node, ns.value))
@@ -256,3 +402,61 @@ def yushang_main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(yushang_main())
+
+YUSHANG_LEGEND = (
+    "◆ 用户提出  ○ 热度(绿=本轮动过,灰=≥5轮前)  ACTIVE 绿底=在做(可多条)  "
+    "已归档=灰字+划线  ✔已提交 ±与HEAD不一致 +未纳入git ⚠账本冲突 →合并去向"
+)
+
+
+def yushang_render_dash(conn, root="", depth=0, show_all=False, project="", limit=8):
+    """一屏看板。和 DSH 面板同源，但这里是 bash 里跑的主界面。"""
+    rows = conn.execute(
+        "SELECT status, COUNT(*) c FROM yushang_nodes GROUP BY status").fetchall()
+    counts = {row["status"]: int(row["c"]) for row in rows}
+    active = counts.get("active", 0)
+    open_count = counts.get("open", 0)
+    blocked = counts.get("blocked", 0)
+    proposed = counts.get("proposed", 0)
+    resolved = counts.get("resolved", 0)
+    verified = counts.get("verified", 0)
+    archived = counts.get("archived", 0)
+
+    lines = []
+    lines.append("ACTIVE %d   NEXT %d   BLOCKED %d   待确认 %d   已解决 %d   已验证 %d   已归档 %d"
+                 % (active, open_count, blocked, proposed, resolved, verified, archived))
+    lines.append("")
+
+    tree = yushang_render_tree(conn, root or None, depth, show_all, project)
+    lines.extend(tree.rstrip().splitlines())
+    lines.append("")
+
+    try:
+        from . import leases as leases_mod
+        lease_items = leases_mod.yushang_lease_list(conn)
+    except Exception:
+        lease_items = []
+    if lease_items:
+        lines.append("资源调配 · %d 个租约（写前申请，8 秒自动放手，60 秒兜底）" % len(lease_items))
+        for item in lease_items[:limit]:
+            lines.append("  %-46s %-20s idle %2ds  剩 %2ds"
+                         % ((item["path"] or "")[-46:], item["model"] or "-",
+                            item["idle"], item["remaining"]))
+    else:
+        lines.append("资源调配 · 0 个租约（没有 AI 在占用文件）")
+    lines.append("")
+
+    recent = conn.execute(
+        "SELECT node_id, action, actor, model, ts FROM yushang_events "
+        "ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+    if recent:
+        lines.append("最近事件")
+        for row in recent:
+            who = row["model"] or row["actor"] or "-"
+            lines.append("  %-8s %-14s %-18s %s"
+                         % (row["node_id"] or "-", row["action"], who,
+                            str(row["ts"])[:19]))
+        lines.append("")
+
+    lines.append(YUSHANG_LEGEND)
+    return "\n".join(lines)

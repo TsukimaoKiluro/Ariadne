@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 .ariadne/*-wal
 .ariadne/*-shm
+issuer.json
+license-*.json
+.ariadne/

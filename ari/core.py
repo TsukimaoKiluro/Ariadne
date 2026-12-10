@@ -14,7 +14,12 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from .schema import YUSHANG_DDL, YUSHANG_MIGRATIONS, YUSHANG_SCHEMA_VERSION
+from .schema import (
+    YUSHANG_DDL,
+    YUSHANG_EVENT_MIGRATIONS,
+    YUSHANG_MIGRATIONS,
+    YUSHANG_SCHEMA_VERSION,
+)
 
 YUSHANG_STATUSES = (
     "proposed", "open", "active", "blocked",
@@ -142,6 +147,10 @@ def yushang_migrate(conn: sqlite3.Connection) -> None:
     for col, ddl in YUSHANG_MIGRATIONS.items():
         if col not in have:
             conn.execute(ddl)
+    have_events = {r["name"] for r in conn.execute("PRAGMA table_info(yushang_events)")}
+    for col, ddl in YUSHANG_EVENT_MIGRATIONS.items():
+        if col not in have_events:
+            conn.execute(ddl)
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_yushang_nodes_fp "
         "ON yushang_nodes(fingerprint) WHERE fingerprint <> ''")
@@ -158,23 +167,159 @@ def yushang_tx(conn: sqlite3.Connection):
         raise
 
 
-def yushang_event(conn, node_id, action, payload=None, actor="human"):
+def yushang_event(conn, node_id, action, payload=None, actor="human", model=""):
+    """写一条事件。model 记录"是谁产出的"，缺省取进程内的 YUSHANG_ARI_MODEL。"""
+    stamp = (model or os.environ.get("YUSHANG_ARI_MODEL", "") or "").strip()
     conn.execute(
-        "INSERT INTO yushang_events(ts, node_id, action, actor, payload) VALUES(?,?,?,?,?)",
-        (yushang_now(), node_id, action, actor, json.dumps(payload or {}, ensure_ascii=False)),
+        "INSERT INTO yushang_events(ts, node_id, action, actor, model, payload) "
+        "VALUES(?,?,?,?,?,?)",
+        (yushang_now(), node_id, action, actor, stamp,
+         json.dumps(payload or {}, ensure_ascii=False)),
     )
 
 
-def yushang_next_id(conn) -> str:
+def yushang_who(conn, node_id: str = "", limit: int = 20) -> str:
+    """溯源：谁（人/哪个模型）在什么时候动了哪条枝、做了什么。默认不面板显示，只按需查。"""
+    where = "WHERE node_id=?" if node_id else ""
+    args = (node_id,) if node_id else ()
+    rows = conn.execute(
+        "SELECT seq, ts, node_id, action, actor, model, payload FROM yushang_events "
+        + where + " ORDER BY seq DESC LIMIT ?", args + (max(1, int(limit)),)).fetchall()
+    if not rows:
+        return "no events" + (" for %s" % node_id if node_id else "")
+    titles = {}
+    if node_id == "":
+        for r in conn.execute("SELECT id, title FROM yushang_nodes").fetchall():
+            titles[r["id"]] = r["title"]
+    lines = ["== who ==" + ("  node=%s" % node_id if node_id else "")]
+    for r in rows:
+        try:
+            payload = json.loads(r["payload"] or "{}")
+        except ValueError:
+            payload = {}
+        note = payload.get("resolution") or payload.get("reason") or payload.get("title") or ""
+        if not note and payload.get("status"):
+            note = "status=" + str(payload["status"])
+        if not note:
+            note = ""
+        title = titles.get(r["node_id"], "")
+        who = (r["model"] or "").strip() or ("-" if r["actor"] == "ai" else "human")
+        lines.append("%s  %-8s  %-24s  %s %s%s" % (
+            r["ts"], who, r["action"], r["node_id"] or "-",
+            (title or "")[:30], ("  " + str(note)[:60]) if note else ""))
+    return "\n".join(lines)
+
+
+YUSHANG_ID_BLOCK = 9999      # 每个字母块装 9999 个：A0001..A9999，再进 B
+YUSHANG_ID_DIGITS = 4
+
+
+def yushang_id_letters(block: int) -> str:
+    """块号转字母：0→A，25→Z，26→AA，27→AB…… 26 进制但不用 0 位。"""
+    letters = ""
+    value = block
+    while True:
+        letters = chr(ord("A") + value % 26) + letters
+        value = value // 26 - 1
+        if value < 0:
+            break
+    return letters
+
+
+def yushang_id_of(n: int) -> str:
+    """序号 → 节点 id。1→nA0001，9999→nA9999，10000→nB0001。"""
+    if n < 1:
+        raise YushangAriError("节点序号必须为正")
+    block, offset = divmod(n - 1, YUSHANG_ID_BLOCK)
+    return "n%s%0*d" % (yushang_id_letters(block), YUSHANG_ID_DIGITS, offset + 1)
+
+
+def yushang_seq_of(node_id: str) -> int:
+    """id → 序号；老编号 n0007 仍按 7 解析，认不出返回 0。"""
+    text = (node_id or "").strip()
+    if len(text) < 2 or text[0] != "n":
+        return 0
+    tail = text[1:]
+    if tail.isdigit():
+        return int(tail)
+    letters = 0
+    while letters < len(tail) and tail[letters].isalpha():
+        letters += 1
+    if letters == 0 or letters == len(tail):
+        return 0
+    digits = tail[letters:]
+    if digits.isdigit() is False:
+        return 0
+    block = 0
+    for ch in tail[:letters].upper():
+        block = block * 26 + (ord(ch) - ord("A") + 1)
+    block -= 1
+    return block * YUSHANG_ID_BLOCK + int(digits)
+
+
+def yushang_next_seq(conn) -> int:
+    """拿下一个序号（单调，不从 0 回退）。"""
     row = conn.execute("SELECT v FROM yushang_meta WHERE k='seq_nodes'").fetchone()
     n = int(row["v"]) if row else 0
+    if n == 0:
+        rows = conn.execute("SELECT id FROM yushang_nodes").fetchall()
+        n = max([yushang_seq_of(r["id"]) for r in rows] or [0])
     n += 1
     conn.execute(
         "INSERT INTO yushang_meta(k, v) VALUES('seq_nodes', ?) "
         "ON CONFLICT(k) DO UPDATE SET v=excluded.v",
         (str(n),),
     )
-    return "n%04d" % n
+    return n
+
+
+def yushang_backfill_seq(conn) -> int:
+    """老行补 seq。排序不能靠 id 字典序：nAA0001 会排到 nB0001 前面。"""
+    rows = conn.execute("SELECT id FROM yushang_nodes WHERE seq IS NULL OR seq=0").fetchall()
+    fixed = 0
+    for row in rows:
+        value = yushang_seq_of(row["id"])
+        if value <= 0:
+            continue
+        conn.execute("UPDATE yushang_nodes SET seq=? WHERE id=?", (value, row["id"]))
+        fixed += 1
+    if fixed:
+        conn.commit()
+    return fixed
+
+
+def yushang_next_id(conn) -> str:
+    """分配下一个 id。老库已有 n0001..n0019 时不重编号，新号直接接到 nA0020。"""
+    return yushang_id_of(yushang_next_seq(conn))
+
+
+YUSHANG_IMMUTABLE = ("title",)
+
+
+def yushang_rename(conn, node_id: str, title: str = "", actor: str = "human") -> str:
+    """节点一旦写入就不可重命名：id 与标题是历史锚点，改名等于抹掉溯源。
+
+    要表达新语义就新建一个叶并用 spawns 连过去；要作废用 yushang_prune(archive)。
+    """
+    row = yushang_row(conn, node_id)
+    yushang_event(conn, row["id"], "rename_refused", {"title": title}, actor)
+    raise YushangAriError(
+        "节点 %s「%s」已写入账本，标题不可修改。\n"
+        "  要改语义：新建一个叶（ari add ...）说明新结论，再用 spawns 指回 %s；\n"
+        "  要作废：ari prune %s archive --reason \"...\"（只归档，不删行）。"
+        % (row["id"], row["title"], row["id"], row["id"]))
+
+
+def yushang_delete(conn, node_id: str, reason: str = "", actor: str = "human") -> str:
+    """节点不可物理删除：账本的不变量是「只标记不抹除」。"""
+    row = yushang_row(conn, node_id)
+    yushang_event(conn, row["id"], "delete_refused", {"reason": reason}, actor)
+    raise YushangAriError(
+        "节点 %s「%s」不可删除——账本只标记不抹除。\n"
+        "  作废：ari prune %s archive --reason \"...\"（可 ari restore 恢复）；\n"
+        "  休眠：ari prune %s defer --reason \"...\"；\n"
+        "  并线：ari prune %s merge --into <目标id> --reason \"...\"."
+        % (row["id"], row["title"], row["id"], row["id"], row["id"]))
 
 
 def yushang_norm(text: str) -> str:
@@ -210,6 +355,39 @@ def yushang_children(conn, node_id: str):
         "CASE severity WHEN 'high' THEN 0 WHEN 'med' THEN 1 ELSE 2 END, id",
         (node_id,),
     ).fetchall()
+
+
+def yushang_live_children(conn, node_id: str):
+    """活的子节点：已归档/已并入的子枝不算，父节点因此在业务上重新变成叶。"""
+    return [k for k in yushang_children(conn, node_id) if k["status"] not in YUSHANG_DEAD]
+
+
+YUSHANG_LEAF_RULE = (
+    "只在叶里工作。%s 有 %d 个活的子节点（%s），它是一根枝，不是一个可交付的点。"
+    "正确做法：先确定它归属的根（从这层往上找到没有父节点的根），"
+    "再用 ari_add_node 在根或它的枝下新建一个具体、可验收的叶，然后 claim 那个新叶。"
+    "在这之前，禁止在这个节点上执行任何工作。"
+)
+
+
+def yushang_require_leaf(conn, node_id: str) -> None:
+    """硬规则：active/claim 只能落在叶上。父节点必须先切出叶。"""
+    live = yushang_live_children(conn, node_id)
+    if not live:
+        return
+    names = ", ".join("%s %s" % (k["id"], (k["title"] or "")[:18]) for k in live[:4])
+    if len(live) > 4:
+        names += " …共 %d 个" % len(live)
+    raise YushangAriError(YUSHANG_LEAF_RULE % (node_id, len(live), names))
+
+
+def yushang_leaf_hint(conn, node_id: str) -> str:
+    """给 work/claim 失败后的一句话补救：列出可以直接当叶的候选。"""
+    live = yushang_live_children(conn, node_id)
+    if not live:
+        return ""
+    pick = [k for k in live if k["status"] in ("open", "proposed", "blocked")] or live
+    return "可选的叶：" + "、".join("%s %s" % (k["id"], (k["title"] or "")[:24]) for k in pick[:5])
 
 
 def yushang_path(conn, row) -> str:
@@ -288,10 +466,11 @@ def yushang_add_node(
         conn.execute(
             "INSERT INTO yushang_nodes(id, type, title, detail, status, severity, parent_id, "
             "acceptance, invariants, depth, created_by, source, fingerprint, parked, project, "
-            "created_at, updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at, updated_at, seq) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (node_id, type, title, detail, status, severity, parent_id or None,
-             acceptance, invariants, depth, created_by, source, fingerprint, parked, project, now, now),
+             acceptance, invariants, depth, created_by, source, fingerprint, parked, project, now, now,
+             yushang_seq_of(node_id)),
         )
         if parent_id:
             conn.execute(
@@ -324,6 +503,7 @@ def yushang_open_work(conn, node_id: str, actor: str = "human") -> str:
     if row["status"] in YUSHANG_DEAD:
         raise YushangAriError("node %s is %s, restore it first (ari restore %s)"
                               % (node_id, row["status"], node_id))
+    yushang_require_leaf(conn, node_id)
     blockers = yushang_blockers(conn, node_id)
     now = yushang_now()
     with yushang_tx(conn):
@@ -349,6 +529,7 @@ def yushang_claim(conn, node_id: str, actor: str = "human") -> str:
     if row["status"] in YUSHANG_DEAD:
         raise YushangAriError("node %s is %s, restore it first (ari restore %s)"
                               % (node_id, row["status"], node_id))
+    yushang_require_leaf(conn, node_id)
     blockers = yushang_blockers(conn, node_id)
     with yushang_tx(conn):
         conn.execute(
@@ -357,7 +538,7 @@ def yushang_claim(conn, node_id: str, actor: str = "human") -> str:
         )
         yushang_event(conn, node_id, "claim", {"blockers": [b["id"] for b in blockers]}, actor)
     actives = conn.execute(
-        "SELECT id, title FROM yushang_nodes WHERE status='active' ORDER BY id").fetchall()
+        "SELECT id, title FROM yushang_nodes WHERE status='active' ORDER BY seq, id").fetchall()
     lines = ["CLAIM %s  %s   (active=%d)" % (node_id, row["title"], len(actives))]
     if blockers:
         lines.append("blocked_by: " + ", ".join("%s(%s)" % (b["id"], b["status"]) for b in blockers))
@@ -650,6 +831,8 @@ def yushang_working_set(conn, limit: int = 6, project: str = "") -> str:
     rows = conn.execute(
         "SELECT * FROM yushang_nodes WHERE status='open' AND parked=0" + where +
         " ORDER BY CASE severity WHEN 'high' THEN 0 WHEN 'med' THEN 1 ELSE 2 END, created_at", args).fetchall()
+    # NEXT 只给叶：父节点是一根枝，不是一件能交付的活（不在叶里的活被 core 拒绝）。
+    rows = [r for r in rows if not yushang_live_children(conn, r["id"])]
     ready = [r for r in rows if not yushang_blockers(conn, r["id"])][:limit]
     blocked = conn.execute(
         "SELECT * FROM yushang_nodes WHERE status='blocked' AND parked=0" + where +
@@ -705,6 +888,7 @@ def yushang_working_set(conn, limit: int = 6, project: str = "") -> str:
     order = ["active", "open", "blocked", "proposed", "resolved", "verified", "archived", "merged"]
     cstr = " ".join("%s=%d" % (k, counts.get(k, 0)) for k in order if counts.get(k, 0))
     lines.append("COUNTS " + (cstr or "empty"))
+    lines.append("RULE 只在叶里工作：目标有活的子节点就不是叶，先定根、新建叶，再 work/claim")
     lines.append("RULE 只修 ACTIVE 一件; 其余登记不展开; 衍生问题走 spawn_candidates 提候选")
     return "\n".join(lines)
 
@@ -720,11 +904,11 @@ def yushang_render_tree(conn, root_id: str = "", max_depth: int = 0, show_all: b
         roots = [yushang_row(conn, root_id)]
     elif project:
         roots = conn.execute(
-            "SELECT * FROM yushang_nodes WHERE parent_id IS NULL AND project=? ORDER BY id", (project,)
+            "SELECT * FROM yushang_nodes WHERE parent_id IS NULL AND project=? ORDER BY seq, id", (project,)
         ).fetchall()
     else:
         roots = conn.execute(
-            "SELECT * FROM yushang_nodes WHERE parent_id IS NULL ORDER BY id").fetchall()
+            "SELECT * FROM yushang_nodes WHERE parent_id IS NULL ORDER BY seq, id").fetchall()
     if not roots:
         return "(empty tree)"
 

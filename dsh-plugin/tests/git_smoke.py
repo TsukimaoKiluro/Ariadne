@@ -88,7 +88,7 @@ def main() -> int:
         check("every node committed", set(states.values()) == {"committed"}, str(sorted(set(states.values()))))
 
         # 改一个节点但不提交
-        bridge(repo, [{"id": 1, "op": "act", "args": {"action": "open_work", "id": "n0001"}}])
+        bridge(repo, [{"id": 1, "op": "act", "args": {"action": "prune", "id": "n0001", "pruneAction": "defer", "reason": "smoke"}}])
         snap = snapshot(repo)
         states = git_states(snap)
         check("touched node is modified", states.get("n0001") == "modified", states.get("n0001"))

@@ -30,6 +30,12 @@ import time
 import traceback
 from pathlib import Path
 
+files_mod = None
+leases_mod = None
+
+# 宿主 guard 是同步的，读不了 RPC：每次租约变动都把这个快照落盘，供它同步读。
+YUSHANG_LEASE_FILE = os.path.join(tempfile.gettempdir(), "dsh-ariadne-leases.json")
+
 YUSHANG_BRIDGE_VERSION = "0.2.0"
 YUSHANG_MAX_NODES = 4000
 YUSHANG_ACTIVITY_LIMIT = 40
@@ -44,6 +50,7 @@ def yushang_load(project_dir: str):
     global YUSHANG_ARTIFACT
     if YUSHANG_ARTIFACT is not None:
         return YUSHANG_ARTIFACT
+    global files_mod, leases_mod
     core = boot = None
     err = ""
     path = str(Path(project_dir).resolve())
@@ -54,6 +61,11 @@ def yushang_load(project_dir: str):
         core = core_mod
     except Exception as exc:  # pragma: no cover - 环境问题
         err = "cannot import ari.core from %s: %s" % (path, exc)
+    try:
+        from ari import files as files_mod
+        from ari import leases as leases_mod
+    except Exception as exc:
+        raise YushangBridgeError("bridge-failed", "cannot import ari.files: %s" % exc)
     try:
         from ari import bootstrap as boot_mod  # noqa: WPS433
         boot = boot_mod
@@ -215,7 +227,7 @@ def yushang_snapshot(core, conn, args) -> dict:
     blockers_map = yushang_blocker_map(core, conn)
     rows = conn.execute(
         "SELECT * FROM yushang_nodes" + (" WHERE 1=1" + where if project else "") +
-        " ORDER BY id LIMIT ?", pargs + (YUSHANG_MAX_NODES,)).fetchall()
+        " ORDER BY seq, id LIMIT ?", pargs + (YUSHANG_MAX_NODES,)).fetchall()
     nodes = [yushang_node(core, r, blockers_map) for r in rows]
 
     active = [n for n in nodes if n["status"] == "active" and not n["parked"]]
@@ -267,6 +279,7 @@ def yushang_snapshot(core, conn, args) -> dict:
         "counts": yushang_counts(core, conn, project),
         "stats": yushang_stats(core, conn),
         "git": git_info,
+        "leases": leases_mod.yushang_lease_list(conn),
         "active": active,
         "next": ready,
         "nextTotal": len(ready_all),
@@ -576,18 +589,76 @@ def yushang_dispatch(conn, request: dict) -> dict:
     args = request.get("args") if isinstance(request.get("args"), dict) else {}
     core, boot = yushang_require()
 
+    def lease_op(action):
+        result = _lease_op(action)
+        yushang_dump_leases(conn)
+        return result
+
+    def _lease_op(action):
+        """租约：顶层 op 与 act 动作共用一套。"""
+        path = yushang_text(args.get("path")).strip()
+        model = yushang_text(args.get("model")).strip()
+        root = yushang_text(args.get("root")).strip() or "."
+        if action == "lease_release":
+            return {"text": leases_mod.yushang_release(
+                conn, path, model, args.get("force") is True, root)}
+        try:
+            return {"text": leases_mod.yushang_acquire(
+                conn, path, model, yushang_text(args.get("nodeId")).strip(),
+                yushang_text(args.get("sessionId")).strip(),
+                yushang_int(args.get("ttl"), leases_mod.YUSHANG_LEASE_TTL, 5, 3600), root)}
+        except leases_mod.YushangLeaseError as failure:
+            raise YushangBridgeError("lease-busy", str(failure))
+
+    if op == "act" and yushang_text(args.get("action")).strip() in ("lease_acquire", "lease_release"):
+        return lease_op(yushang_text(args.get("action")).strip())
+    if op == "lease_acquire" or op == "lease_release":
+        return lease_op(op)
+    if op == "leases":
+        return {"text": leases_mod.yushang_render_leases(conn),
+                "items": leases_mod.yushang_lease_list(conn)}
+
     if op == "ping":
         return {"bridgeVersion": YUSHANG_BRIDGE_VERSION, "db": yushang_db_path(conn),
                 "workspace": yushang_workspace(), "ariSource": yushang_ari_source(),
                 "ledger": yushang_ledger(), "schema": core.__name__}
     if op == "snapshot":
-        return yushang_snapshot(core, conn, args)
+        yushang_dump_leases(conn)
+        snap = yushang_snapshot(core, conn, args)
+        yushang_dump_active(conn, snap.get("nodes") or [], snap.get("active") or [])
+        return snap
     if op == "node":
         return yushang_node_detail(core, conn, args)
     if op == "activity":
         return {"items": yushang_activity(core, conn, yushang_int(args.get("limit"), 25, 1, 200))}
     if op == "act":
-        return yushang_act(core, boot, conn, args)
+        # 溯源：这次写是谁产出的（模型名），随事件落库，不参与任何面板渲染
+        os.environ["YUSHANG_ARI_MODEL"] = str(args.get("model") or "") if isinstance(args, dict) else ""
+        value = yushang_act(core, boot, conn, args)
+        # WAL 里的写入不会进主库文件，git 也就看不见。每次写完强制落盘，
+        # 这样 git 三态（±HEAD）和账本文件才是同一个东西。
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
+        return value
+    if op == "link_file":
+        return {"text": files_mod.yushang_link_file(
+            conn, yushang_text(args.get("nodeId")).strip(),
+            yushang_text(args.get("path")).strip(),
+            yushang_text(args.get("root")).strip() or ".")}
+    if op == "files":
+        return {"text": files_mod.yushang_render_files(
+            conn, yushang_text(args.get("nodeId")).strip())}
+    if op == "check_files":
+        return {"text": files_mod.yushang_check_files(
+            conn, yushang_text(args.get("root")).strip() or ".")}
+    if op == "who":
+        return {"text": core.yushang_who(
+            conn,
+            yushang_text(args.get("node_id")).strip(),
+            yushang_int(args.get("limit"), 20, 1, 200),
+        )}
     raise YushangBridgeError("bad-request", "unknown op: %s" % (op or "(empty)"))
 
 
@@ -678,6 +749,46 @@ def yushang_serve(argv) -> int:
             pass
     return 0
 
+
+YUSHANG_ACTIVE_FILE = os.path.join(tempfile.gettempdir(), "dsh-ariadne-active.json")
+
+
+def yushang_dump_active(conn, nodes, active) -> None:
+    """把 ACTIVE 列表和"是不是叶"写出去，宿主 guard 同步读它判闸。"""
+    try:
+        child_count = {}
+        for row in conn.execute("SELECT parent_id, status, parked FROM yushang_nodes").fetchall():
+            parent = row["parent_id"] or ""
+            if parent == "" or row["status"] in ("archived", "merged") or row["parked"]:
+                continue
+            child_count[parent] = child_count.get(parent, 0) + 1
+        payload = {
+            "at": time.time(),
+            "workspace": yushang_workspace(),
+            "active": [
+                {
+                    "id": node["id"],
+                    "title": node["title"],
+                    "status": node["status"],
+                    "leaf": child_count.get(node["id"], 0) == 0,
+                }
+                for node in active
+            ],
+        }
+        with open(YUSHANG_ACTIVE_FILE, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def yushang_dump_leases(conn) -> None:
+    """把当前租约写成 JSON，宿主 guard 同步读它做判定。"""
+    try:
+        items = leases_mod.yushang_lease_list(conn) if leases_mod is not None else []
+        with open(YUSHANG_LEASE_FILE, "w", encoding="utf-8") as handle:
+            json.dump({"at": time.time(), "leases": items}, handle, ensure_ascii=False)
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     raise SystemExit(yushang_serve(sys.argv[1:]))

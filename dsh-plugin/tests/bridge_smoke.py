@@ -97,24 +97,36 @@ def main() -> int:
               by_id[7]["ok"] is False and "evidence" in by_id[7]["error"]["message"])
         check("unknown op is refused", by_id[8]["ok"] is False)
 
-        # 写入链路在副本上跑一遍
+        # 叶规则：open_work/claim 只能落在叶上，n0001 是根（有子节点）会被拒。
+        # 先给 n0001 切一片叶，再用这片叶跑写入链路。
+        seeded = run(root, [
+            {"id": 1, "op": "act", "args": {"action": "add_node", "title": "叶(冒烟)", "parentId": "n0001"}},
+        ], db)
+        leaf = seeded[0]["value"]["nodeId"]
         replies = run(root, [
-            {"id": 1, "op": "act", "args": {"action": "open_work", "id": "n0001"}},
-            {"id": 2, "op": "act", "args": {"action": "prune", "id": "n0001", "pruneAction": "defer", "reason": "smoke"}},
-            {"id": 3, "op": "act", "args": {"action": "restore", "id": "n0001"}},
+            {"id": 1, "op": "act", "args": {"action": "open_work", "id": leaf}},
+            {"id": 2, "op": "act", "args": {"action": "prune", "id": leaf, "pruneAction": "defer", "reason": "smoke"}},
+            {"id": 3, "op": "act", "args": {"action": "restore", "id": leaf}},
             {"id": 4, "op": "act", "args": {"action": "add_node", "title": "中文标题·分支管理", "acceptance": "UTF-8 往返无损"}},
             {"id": 5, "op": "snapshot", "args": {}},
-            {"id": 6, "op": "act", "args": {"action": "claim", "id": "n0001"}},
+            {"id": 6, "op": "act", "args": {"action": "claim", "id": leaf}},
             {"id": 7, "op": "act", "args": {"action": "claim", "id": "n0004"}},
-            {"id": 8, "op": "act", "args": {"action": "release", "id": "n0001"}},
+            {"id": 8, "op": "act", "args": {"action": "release", "id": leaf}},
         ], db)
         by_id = {item["id"]: item for item in replies}
-        check("open_work returns a brief", by_id[1]["ok"] and "NODE n0001" in by_id[1]["value"]["message"])
+        check("open_work returns a brief", by_id[1]["ok"] and ("NODE " + leaf) in by_id[1]["value"]["message"])
         check("prune keeps the row", by_id[2]["ok"] and "restore" in by_id[2]["value"]["message"])
+        direct = run(root, [{"id": 1, "op": "act", "args": {"action": "claim", "id": "n0001"}}], db)
+        check("claim on the root is refused by the leaf rule",
+              direct[0]["ok"] is False and "只在叶里工作" in direct[0]["error"]["message"],
+              direct[0].get("error", {}).get("message", "")[:60])
         check("restore is available", by_id[3]["ok"] and by_id[3]["value"]["message"].startswith("restored"))
         titles = [node["title"] for node in by_id[5]["value"]["nodes"]]
         check("UTF-8 title survives the bridge", "中文标题·分支管理" in titles, str(titles[-3:]))
-        check("counts grew by exactly one", by_id[5]["value"]["stats"]["total"] == snapshot["stats"]["total"] + 1)
+        # 叶规则要先切一片叶（+1），加上 UTF-8 用例（+1），所以比基线多 2。
+        check("counts grew by exactly two (leaf seed + utf8 node)",
+              by_id[5]["value"]["stats"]["total"] == snapshot["stats"]["total"] + 2,
+              str(by_id[5]["value"]["stats"]["total"]))
         check("workspace is reported back", by_id[5]["value"]["workspace"] == str(root))
         check("claim passes through", by_id[6]["ok"] and "active=" in by_id[6]["value"]["message"],
               by_id[6].get("value", {}).get("message", ""))

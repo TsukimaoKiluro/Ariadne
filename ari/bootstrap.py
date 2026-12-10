@@ -32,6 +32,10 @@ YUSHANG_SCAN_EXTS = {
 # 文档类默认不扫：里面全是示例词（TODO/FIXME 的说明），误报率极高。
 YUSHANG_DOC_EXTS = {".md", ".rst", ".txt"}
 
+# 自己的说明文档永远不扫，即使开了 --with-docs：README 里写着"规则会抓 FIXME/HACK/TODO"，
+# 扫它就是自己抓自己，产出的全是假债务（真实踩过：README.md 的规则说明被登记成 high）。
+YUSHANG_DOC_NAME_SKIP = {"readme", "changelog", "contributing", "license", "notice", "authors"}
+
 # 扫描器自己的源码永远跳过：规则表里写着 TODO/FIXME 字面量，扫自己必然自命中。
 YUSHANG_SELF_DIR = Path(__file__).resolve().parent
 
@@ -68,6 +72,8 @@ def yushang_scan(root=".", project="default", include_docs=False):
             p = Path(dirpath) / fn
             if p.suffix.lower() not in exts:
                 continue
+            if p.stem.lower() in YUSHANG_DOC_NAME_SKIP:
+                continue
             try:
                 if YUSHANG_SELF_DIR in p.resolve().parents:
                     continue
@@ -80,11 +86,23 @@ def yushang_scan(root=".", project="default", include_docs=False):
             except OSError:
                 continue
             rel = str(p.relative_to(base)).replace("\\", "/")
+            is_doc = p.suffix.lower() in YUSHANG_DOC_EXTS
+            parts = [seg.lower() for seg in rel.split("/")]
+            is_test = any(seg in ("tests", "test", "__tests__", "spec") or seg.startswith("test_")
+                          for seg in parts[:-1]) or p.stem.lower().startswith("test_")
             per_file = 0
             for lineno, line in enumerate(text.splitlines(), 1):
                 if per_file >= YUSHANG_MAX_HITS_PER_FILE:
                     break
                 for kind, pat, sev in YUSHANG_PATTERNS:
+                    # 文档里只认 TODO 这类可执行条目；FIXME/HACK/suppress 在说明文里
+                    # 基本都是"规则长什么样"的引文，扫进来就是假债务。
+                    if is_doc and kind != "todo":
+                        continue
+                    # 测试目录里只认 skipped-test：fixture 字符串里写着 TODO/FIXME 是
+                    # 为了测扫描器，不是真债务（真实踩过：自己把自己的测试夹具当成 high）。
+                    if is_test and kind not in ("skipped-test", "suppress"):
+                        continue
                     m = pat.search(line)
                     if not m:
                         continue
@@ -182,7 +200,7 @@ def yushang_bootstrap_apply(conn, root=".", limit=40, project="default",
             area_title = "area: %s" % area
             dup = conn.execute(
                 "SELECT id FROM yushang_nodes WHERE title=? AND source='adopted' AND status<>'archived' "
-                "ORDER BY id LIMIT 1", (area_title,)).fetchone()
+                "ORDER BY seq, id LIMIT 1", (area_title,)).fetchone()
             if dup:
                 areas[area] = dup["id"]
             else:
