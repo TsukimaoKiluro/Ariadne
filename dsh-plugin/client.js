@@ -40,27 +40,49 @@ window.__ModuleLoader__.load({
     const GIT_TONE = { committed: 'ok', modified: 'warn', untracked: 'dim' }
     const GIT_LABEL = { committed: '已提交', modified: '提交后改过', untracked: '从未提交' }
 
-    // 树上用的 git 轨迹徽标：只留真有信号的那几个符号。
-    //   ✔ 与 HEAD 一致   ± 与 HEAD 不一致（改了没提交）   ＋ 未纳入 git
-    //   ⚠ 账本有冲突     → 合并去向
+    // 树上用的 git 轨迹徽标。只有"异常"才给底色，最常见的"未纳入 git"用灰字虚一点，
+    // 否则一屏五十个紫块，读不下去。
+    //   ✔ 与 HEAD 一致（绿）  ± 与 HEAD 不一致（橙）  + 未纳入 git（灰，无底）
+    //   ⚠ 账本冲突（红）      → 合并去向（灰）
     const GIT_BADGE = {
-      committed: { text: '✔HEAD', background: 'rgba(78, 201, 122, 0.18)', color: '#4ec97a' },
-      modified: { text: '±HEAD', background: 'rgba(229, 192, 123, 0.20)', color: '#e5c07b' },
-      untracked: { text: '＋', background: 'rgba(198, 120, 221, 0.22)', color: '#c678dd' },
-      conflict: { text: '⚠', background: 'rgba(224, 108, 117, 0.22)', color: '#e06c75' },
-      merged: { text: '→', background: 'rgba(125, 133, 144, 0.18)', color: '#7d8590' },
+      committed: { text: '✔', background: 'rgba(78, 201, 122, 0.16)', color: '#4ec97a' },
+      modified: { text: '±', background: 'rgba(229, 192, 123, 0.18)', color: '#e5c07b' },
+      untracked: { text: '+', background: 'transparent', color: '#5c6773' },
+      conflict: { text: '⚠', background: 'rgba(224, 108, 117, 0.20)', color: '#e06c75' },
+      merged: { text: '→', background: 'transparent', color: '#7d8590' },
+    }
+
+    const BADGE_STYLE = {
+      padding: '0 3px',
+      borderRadius: '2px',
+      fontSize: '10.5px',
+      lineHeight: '1.35',
+      marginLeft: '6px',
+    }
+
+    function badgeSpan(key, text, extra) {
+      const badge = GIT_BADGE[key]
+      return h('span', {
+        style: {
+          ...BADGE_STYLE,
+          background: badge.background,
+          color: badge.color,
+        },
+      }, text === undefined ? badge.text : text, extra === undefined ? '' : extra)
     }
 
     function gitBadgeSegments(node, gitInfo) {
       const segments = []
       const repo = gitInfo !== null && gitInfo !== undefined && gitInfo.repo === true
       if (repo && gitInfo.conflict === true && node.git !== 'committed') {
-        segments.push({ t: ' ' + GIT_BADGE.conflict.text, tone: 'text', style: GIT_BADGE.conflict })
+        segments.push({ t: GIT_BADGE.conflict.text, tone: 'text', style: { ...BADGE_STYLE, background: GIT_BADGE.conflict.background, color: GIT_BADGE.conflict.color } })
       } else if (repo && node.git && GIT_BADGE[node.git]) {
-        segments.push({ t: ' ' + GIT_BADGE[node.git].text, tone: 'text', style: GIT_BADGE[node.git] })
+        const badge = GIT_BADGE[node.git]
+        segments.push({ t: badge.text, tone: 'text', style: { ...BADGE_STYLE, background: badge.background, color: badge.color } })
       }
       if (node.mergedInto) {
-        segments.push({ t: ' ' + GIT_BADGE.merged.text + node.mergedInto, tone: 'text', style: GIT_BADGE.merged })
+        const badge = GIT_BADGE.merged
+        segments.push({ t: badge.text + node.mergedInto, tone: 'text', style: { ...BADGE_STYLE, background: badge.background, color: badge.color } })
       }
       return segments
     }
@@ -213,6 +235,8 @@ window.__ModuleLoader__.load({
 .t-accent { color: #56b6c2; }
 .t-id { color: #61afef; }
 .ari-sec { margin: 10px 0 3px; color: #56b6c2; letter-spacing: 0.12em; }
+.ari-legend { color: #7d8590; font-size: 10.5px; margin: 2px 0 6px; white-space: pre-wrap !important; }
+.ari-legend > span { vertical-align: baseline; }
 .ari-sec:first-child { margin-top: 0; }
 .ari-foot {
   flex: 0 0 auto;
@@ -694,6 +718,17 @@ window.__ModuleLoader__.load({
           h('span', { className: 't-dim' }, '   ' + text(t, 'label.inbox') + ' '),
           h('span', { className: 't-warn' }, String(inbox.count || 0)),
         ))
+
+        if (snapshotGit !== null && snapshotGit.repo === true) {
+          lines.push(h('div', { className: 'ari-line ari-legend', key: 'legend' },
+            badgeSpan('committed'), h('span', null, ' 已提交   '),
+            badgeSpan('modified'), h('span', null, ' 与 HEAD 不一致   '),
+            badgeSpan('untracked'), h('span', null, ' 未纳入 git   '),
+            badgeSpan('conflict'), h('span', null, ' 账本冲突   '),
+            badgeSpan('merged'), h('span', null, ' 合并去向   '),
+            h('span', null, '○ 热度：绿 = 本轮动过，灰 = ≥5 轮前'),
+          ))
+        }
 
         lines.push(h('div', { className: 'ari-line ari-sec', key: 'work-sec' }, text(t, 'section.work')))
         if (active.length === 0) {
