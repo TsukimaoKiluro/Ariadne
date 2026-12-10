@@ -20,7 +20,9 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
-    "tests"
+    "tests",
+    "LICENSE",
+    "NOTICE"
   ],
   "dsh": {
     "bundle": {
@@ -29,5 +31,6 @@
     "client": {
       "platform": "web"
     }
-  }
+  },
+  "license": "MIT"
 }

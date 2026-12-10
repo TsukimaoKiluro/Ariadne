@@ -1,0 +1,17 @@
+Ariadne
+=======
+
+Source repository: https://github.com/TsukimaoKiluro/Ariadne
+License:          MIT (see LICENSE)
+
+署名要求（Attribution）
+-----------------------
+本项目的任何分支、衍生版本、二次开发，以及任何形式的商业使用与再分发，都须：
+
+1. 保留本仓库的 LICENSE 与 NOTICE（不得删除、不得改成更宽松的条款）；
+2. 在项目说明、产品「关于」页面、分发页面或文档中，注明来源仓库
+   https://github.com/TsukimaoKiluro/Ariadne 以及许可协议 MIT；
+3. 修改过源码时，注明「基于 Ariadne 修改」并列出主要改动。
+
+MIT 允许闭源与商业使用，但不允许去掉署名与许可声明。
+「Ariadne」名称与徽标不随代码授权，不得用于为衍生品背书。

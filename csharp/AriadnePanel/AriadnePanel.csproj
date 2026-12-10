@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>AriadnePanel</AssemblyName>
     <RootNamespace>Yushang.Ariadne.Panel</RootNamespace>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Copyright>2026 TsukimaoKiluro and Ariadne contributors</Copyright>
     <InvariantGlobalization>true</InvariantGlobalization>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
