@@ -4,10 +4,10 @@
   "updated_at": "2026-12-10",
   "state": {
     "ledger": ".ariadne/ledger.db（按工作区解析；老 data/ariadne.db 保留为备份）",
-    "mcp": "已注册 ~/.dsh/cordis.patch.yml（id: ariadne-mcp，13 工具，无固定 DB 绑定）",
+    "mcp": "已注册 ~/.dsh/cordis.patch.yml（id: ariadne-mcp，13 工具）；该行必须有 cwd: F:\\Ariadne-分枝管理，否则 MCP 在 profile 目录里解析出另一个账本（备份 cordis.patch.yml.bak-ariadne-cwd-*）",
     "tests": "test_workspace 10 断言 / test_e2e / test_mcp 全绿",
     "plugin": "dsh-plugin/ → dsh-ariadne 0.6.0（desktop profile 行 include:ariadne）：Host 半把工作区交给 ari.core 解析账本，网页半是右栏纯命令行终端；工具调用经 SSE 实时刷新，节点带 git 三态徽标（✔HEAD/±HEAD/＋/⚠/→）与 AI 热度",
-    "mcp_cwd": "~/.dsh/cordis.patch.yml 的 ariadne-mcp 行加了 cwd: F:\\Ariadne-分枝管理，否则 MCP 在 profile 目录里解析出另一个账本（备份 cordis.patch.yml.bak-ariadne-cwd-*）",
+    "repo": "https://github.com/TsukimaoKiluro/ariadne-ledger（private，main）。github.com:443 在本机被 reset，push 走 ssh.github.com:443 + 仓库 deploy key ~/.ssh/github_ariadne；.ariadne/ledger.db 已纳入版本控制（wal/shm 排除）",
     "restart_needed": "MCP 进程需重启才会用新的解析逻辑（本会话仍持有旧环境变量）"
   },
   "tasks": [
