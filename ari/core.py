@@ -339,6 +339,45 @@ def yushang_open_work(conn, node_id: str, actor: str = "human") -> str:
     return yushang_render_brief(conn, node_id, blockers)
 
 
+def yushang_claim(conn, node_id: str, actor: str = "human") -> str:
+    """多活跃：把节点设为 active，但不降级其它 active。
+
+    给子代理并行用。open_work 仍然是排他的（"这一轮只做一件"的约定），
+    claim 是显式的例外：谁想并行，谁自己承担并发。
+    """
+    row = yushang_row(conn, node_id)
+    if row["status"] in YUSHANG_DEAD:
+        raise YushangAriError("node %s is %s, restore it first (ari restore %s)"
+                              % (node_id, row["status"], node_id))
+    blockers = yushang_blockers(conn, node_id)
+    with yushang_tx(conn):
+        conn.execute(
+            "UPDATE yushang_nodes SET status='active', parked=0, updated_at=? WHERE id=?",
+            (yushang_now(), node_id),
+        )
+        yushang_event(conn, node_id, "claim", {"blockers": [b["id"] for b in blockers]}, actor)
+    actives = conn.execute(
+        "SELECT id, title FROM yushang_nodes WHERE status='active' ORDER BY id").fetchall()
+    lines = ["CLAIM %s  %s   (active=%d)" % (node_id, row["title"], len(actives))]
+    if blockers:
+        lines.append("blocked_by: " + ", ".join("%s(%s)" % (b["id"], b["status"]) for b in blockers))
+    lines.append("同时 active: " + ", ".join(a["id"] for a in actives))
+    return "\n".join(lines)
+
+
+def yushang_release(conn, node_id: str, actor: str = "human") -> str:
+    """active -> open。并发协作里谁先做完谁先放手。"""
+    row = yushang_row(conn, node_id)
+    if row["status"] != "active":
+        raise YushangAriError("node %s is %s, not active" % (node_id, row["status"]))
+    with yushang_tx(conn):
+        conn.execute("UPDATE yushang_nodes SET status='open', updated_at=? WHERE id=?",
+                     (yushang_now(), node_id))
+        yushang_event(conn, node_id, "release", {}, actor)
+    left = conn.execute("SELECT COUNT(*) c FROM yushang_nodes WHERE status='active'").fetchone()["c"]
+    return "released %s  %s   (active=%d)" % (node_id, row["title"], left)
+
+
 def yushang_render_brief(conn, node_id: str, blockers=None) -> str:
     row = yushang_row(conn, node_id)
     if blockers is None:

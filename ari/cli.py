@@ -15,6 +15,7 @@ from .core import (
     YushangAriError,
     yushang_accept,
     yushang_add_node,
+    yushang_claim,
     yushang_connect,
     yushang_export_md,
     yushang_find,
@@ -22,6 +23,7 @@ from .core import (
     yushang_link,
     yushang_open_work,
     yushang_prune,
+    yushang_release,
     yushang_render_show,
     yushang_render_tree,
     yushang_resolve,
@@ -67,8 +69,14 @@ def yushang_build_parser() -> argparse.ArgumentParser:
     w = sub.add_parser("ws", parents=[common], help="工作集（给 AI 的上下文边界）")
     w.add_argument("--limit", type=int, default=6)
 
-    k = sub.add_parser("work", parents=[common], help="把节点设为 active")
+    k = sub.add_parser("work", parents=[common], help="把节点设为 active（排他：其它 active 降回 open）")
     k.add_argument("node")
+
+    cl = sub.add_parser("claim", parents=[common], help="并入 active（可多个：子代理并行用）")
+    cl.add_argument("node")
+
+    rl = sub.add_parser("release", parents=[common], help="active -> open（并发里先做完先放手）")
+    rl.add_argument("node")
 
     lk = sub.add_parser("link", parents=[common], help="连一条边")
     lk.add_argument("src")
@@ -170,6 +178,12 @@ def yushang_main(argv=None) -> int:
 
         elif ns.cmd == "work":
             print(yushang_open_work(conn, ns.node))
+
+        elif ns.cmd == "claim":
+            print(yushang_claim(conn, ns.node))
+
+        elif ns.cmd == "release":
+            print(yushang_release(conn, ns.node))
 
         elif ns.cmd == "link":
             print(yushang_link(conn, ns.src, ns.dst, ns.kind))

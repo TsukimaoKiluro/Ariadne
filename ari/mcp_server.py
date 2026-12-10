@@ -24,6 +24,7 @@ from ari.core import (
     yushang_connect,
     yushang_find,
     yushang_ledger_info,
+    yushang_claim,
     yushang_open_work,
     yushang_prune,
     yushang_render_show,
@@ -70,7 +71,19 @@ YUSHANG_TOOLS = [
     },
     {
         "name": "ari_open_work",
-        "description": "把某个节点设为当前 active 工作项，并把其它 active 退回 open。返回任务书。",
+        "description": "把某个节点设为当前 active 工作项，并把其它 active 退回 open（排他）。返回任务书。"
+                       "要并行（子代理同时开工）就用 ari_claim。",
+        "inputSchema": _schema({"node_id": {"type": "string"}}, ["node_id"]),
+    },
+    {
+        "name": "ari_claim",
+        "description": "并入 active 但不降级其它 active——多个枝可以同时 active，给子代理并行用。"
+                       "做完用 ari_release 放手。并发由调用方自己负责：同时改同一枝仍要串行。",
+        "inputSchema": _schema({"node_id": {"type": "string"}}, ["node_id"]),
+    },
+    {
+        "name": "ari_release",
+        "description": "active -> open：并发协作里先做完的那条先放手，不影响其它 active。",
         "inputSchema": _schema({"node_id": {"type": "string"}}, ["node_id"]),
     },
     {
@@ -184,6 +197,10 @@ def yushang_call(conn, name, args):
         return yushang_working_set(conn, int(args.get("limit") or 6), args.get("project") or "")
     if name == "ari_open_work":
         return yushang_open_work(conn, args["node_id"], actor="ai")
+    if name == "ari_claim":
+        return yushang_claim(conn, args["node_id"], actor="ai")
+    if name == "ari_release":
+        return yushang_release(conn, args["node_id"], actor="ai")
     if name == "ari_show":
         return yushang_render_show(conn, args["node_id"])
     if name == "ari_add_node":

@@ -484,6 +484,18 @@ def yushang_act(core, boot, conn, args) -> dict:
         message = core.yushang_open_work(conn, node_id, actor="human")
         return {"action": action, "nodeId": node_id, "message": message}
 
+    if action == "claim":
+        if not node_id:
+            raise YushangBridgeError("bad-request", "id is required")
+        return {"action": action, "nodeId": node_id,
+                "message": core.yushang_claim(conn, node_id, actor="human")}
+
+    if action == "release":
+        if not node_id:
+            raise YushangBridgeError("bad-request", "id is required")
+        return {"action": action, "nodeId": node_id,
+                "message": core.yushang_release(conn, node_id, actor="human")}
+
     if action == "accept":
         if not node_id:
             raise YushangBridgeError("bad-request", "id is required")

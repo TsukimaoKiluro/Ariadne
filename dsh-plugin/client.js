@@ -130,19 +130,20 @@ window.__ModuleLoader__.load({
       'help.1': 'help                          这些说明',
       'help.2': 'ls [all] · tree [all]         回看板；all 含归档与 INBOX',
       'help.3': 'show <id>                     节点详情（含 git 状态）',
-      'help.4': 'work <id>                     设为当前 ACTIVE',
-      'help.5': 'accept <id>                   确认 proposed 候选',
-      'help.6': 'resolve <id> <说明>            标记 resolved',
-      'help.7': 'verify <id> <说明与证据>       标记 verified（证据必填）',
-      'help.8': 'prune <id> archive|defer|merge <理由> [--into <id>] [--force]',
-      'help.9': 'restore <id>                  撤销归档 / 休眠 / 合并',
-      'help.10': 'pull <id>                     INBOX 拉进工作集',
-      'help.11': 'add <标题>                    新建节点',
-      'help.12': 'git                           git 三态汇总',
-      'help.13': 'refresh                       重新读账本',
-      'help.14': 'clear                         清屏（Ctrl+L 同）',
-      'help.15': 'alt+↑↓ · alt+←→              上下 / 左右平移上方看板',
-      'help.16': '（自动）插件工具一被调用就刷新；○ 颜色=热度，绿=本轮，灰=≥5 轮前',
+      'help.4': 'work <id>                     设为当前 ACTIVE（排他：其它 active 降回 open）',
+      'help.5': 'claim <id> / release <id>     并入 / 释放 active——可多条并存（子代理并行）',
+      'help.6': 'accept <id>                   确认 proposed 候选',
+      'help.7': 'resolve <id> <说明>            标记 resolved',
+      'help.8': 'verify <id> <说明与证据>       标记 verified（证据必填）',
+      'help.9': 'prune <id> archive|defer|merge <理由> [--into <id>] [--force]',
+      'help.10': 'restore <id>                 撤销归档 / 休眠 / 合并',
+      'help.11': 'pull <id>                    INBOX 拉进工作集',
+      'help.12': 'add <标题>                    新建节点',
+      'help.13': 'git                          git 三态汇总',
+      'help.14': 'refresh                      重新读账本',
+      'help.15': 'clear                        清屏（Ctrl+L 同）',
+      'help.16': 'alt+↑↓ · alt+←→             上下 / 左右平移上方看板',
+      'help.17': '（自动）插件工具一被调用就刷新；○ 颜色=热度，绿=本轮，灰=≥5 轮前',
       'git.none': '这个工作区不在 git 仓库里。',
       'git.untrackedLedger': '账本文件没有被 git 跟踪，所有节点算未提交。',
       'cmd.unknown': '没有这个命令：',
@@ -171,19 +172,20 @@ window.__ModuleLoader__.load({
       'help.1': 'help                          this text',
       'help.2': 'ls [all] · tree [all]         redraw the board; all includes archive and INBOX',
       'help.3': 'show <id>                     node detail including git state',
-      'help.4': 'work <id>                     make it the ACTIVE item',
-      'help.5': 'accept <id>                   accept a proposed candidate',
-      'help.6': 'resolve <id> <text>           mark resolved',
-      'help.7': 'verify <id> <text + evidence> mark verified; evidence is required',
-      'help.8': 'prune <id> archive|defer|merge <reason> [--into <id>] [--force]',
-      'help.9': 'restore <id>                  undo archive / defer / merge',
-      'help.10': 'pull <id>                    move an INBOX item into the working set',
-      'help.11': 'add <title>                   add a node',
-      'help.12': 'git                          git three-state summary',
-      'help.13': 'refresh                       re-read the ledger',
-      'help.14': 'clear                         clear the screen (Ctrl+L)',
-      'help.15': 'alt+↑↓ · alt+←→              pan the board above',
-      'help.16': 'auto: refresh on every ariadne tool call; ○ colour is heat, green = this turn, gray = 5+ turns ago',
+      'help.4': 'work <id>                     make it THE active item (exclusive)',
+      'help.5': 'claim <id> / release <id>     add / drop an active item; many may coexist (parallel agents)',
+      'help.6': 'accept <id>                   accept a proposed candidate',
+      'help.7': 'resolve <id> <text>           mark resolved',
+      'help.8': 'verify <id> <text + evidence> mark verified; evidence is required',
+      'help.9': 'prune <id> archive|defer|merge <reason> [--into <id>] [--force]',
+      'help.10': 'restore <id>                 undo archive / defer / merge',
+      'help.11': 'pull <id>                    move an INBOX item into the working set',
+      'help.12': 'add <title>                   add a node',
+      'help.13': 'git                          git three-state summary',
+      'help.14': 'refresh                      re-read the ledger',
+      'help.15': 'clear                        clear the screen (Ctrl+L)',
+      'help.16': 'alt+↑↓ · alt+←→             pan the board above',
+      'help.17': 'auto: refresh on every ariadne tool call; ○ colour is heat, green = this turn, gray = 5+ turns ago',
       'git.none': 'This workspace is not inside a git repository.',
       'git.untrackedLedger': 'The ledger file is not tracked by git, so every node counts as uncommitted.',
       'cmd.unknown': 'unknown command: ',
@@ -323,10 +325,14 @@ window.__ModuleLoader__.load({
         style: heatTone ? { color: heatColor(heat) } : undefined,
       })
       segments.push({ t: ' ' + node.id, tone: 'id' })
+      // 活跃底色：active 可以同时有多条（子代理并行），被本轮工具碰到的更亮一档。
+      const activeBg = node.status === 'active'
+        ? (node.working ? 'rgba(78, 201, 122, 0.34)' : 'rgba(78, 201, 122, 0.18)')
+        : (node.working ? 'rgba(78, 201, 122, 0.22)' : undefined)
       segments.push({
         t: ' ' + node.title,
         tone: 'text',
-        style: node.working ? { background: 'rgba(78, 201, 122, 0.20)', borderRadius: '2px' } : undefined,
+        style: activeBg ? { background: activeBg, borderRadius: '2px' } : undefined,
       })
       segments.push({ t: '  ' + node.severity, tone: 'dim' })
       for (const badge of gitBadgeSegments(node, gitInfo)) segments.push(badge)
@@ -553,7 +559,7 @@ window.__ModuleLoader__.load({
 
         if (name === 'help' || name === '?') {
           print('accent', text(t, 'help.title'))
-          for (let index = 1; index <= 16; index += 1) print('text', text(t, 'help.' + index))
+          for (let index = 1; index <= 17; index += 1) print('text', text(t, 'help.' + index))
           return
         }
         if (name === 'clear') {
@@ -588,6 +594,16 @@ window.__ModuleLoader__.load({
         if (name === 'work') {
           if (arg(1) === '') { print('err', text(t, 'cmd.missingId')); return }
           await act({ action: 'open_work', id: arg(1) })
+          return
+        }
+        if (name === 'claim') {
+          if (arg(1) === '') { print('err', text(t, 'cmd.missingId')); return }
+          await act({ action: 'claim', id: arg(1) })
+          return
+        }
+        if (name === 'release') {
+          if (arg(1) === '') { print('err', text(t, 'cmd.missingId')); return }
+          await act({ action: 'release', id: arg(1) })
           return
         }
         if (name === 'accept') {
@@ -726,7 +742,7 @@ window.__ModuleLoader__.load({
             badgeSpan('untracked'), h('span', null, ' 未纳入 git   '),
             badgeSpan('conflict'), h('span', null, ' 账本冲突   '),
             badgeSpan('merged'), h('span', null, ' 合并去向   '),
-            h('span', null, '○ 热度：绿 = 本轮动过，灰 = ≥5 轮前'),
+            h('span', null, '○ 热度：绿 = 本轮动过，灰 = ≥5 轮前   ● 绿底 = ACTIVE，可多条（claim 并列）'),
           ))
         }
 

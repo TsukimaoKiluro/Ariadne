@@ -104,6 +104,9 @@ def main() -> int:
             {"id": 3, "op": "act", "args": {"action": "restore", "id": "n0001"}},
             {"id": 4, "op": "act", "args": {"action": "add_node", "title": "中文标题·分支管理", "acceptance": "UTF-8 往返无损"}},
             {"id": 5, "op": "snapshot", "args": {}},
+            {"id": 6, "op": "act", "args": {"action": "claim", "id": "n0001"}},
+            {"id": 7, "op": "act", "args": {"action": "claim", "id": "n0004"}},
+            {"id": 8, "op": "act", "args": {"action": "release", "id": "n0001"}},
         ], db)
         by_id = {item["id"]: item for item in replies}
         check("open_work returns a brief", by_id[1]["ok"] and "NODE n0001" in by_id[1]["value"]["message"])
@@ -113,6 +116,12 @@ def main() -> int:
         check("UTF-8 title survives the bridge", "中文标题·分支管理" in titles, str(titles[-3:]))
         check("counts grew by exactly one", by_id[5]["value"]["stats"]["total"] == snapshot["stats"]["total"] + 1)
         check("workspace is reported back", by_id[5]["value"]["workspace"] == str(root))
+        check("claim passes through", by_id[6]["ok"] and "active=" in by_id[6]["value"]["message"],
+              by_id[6].get("value", {}).get("message", ""))
+        check("two claims coexist", by_id[7]["ok"] and "(active=2)" in by_id[7]["value"]["message"],
+              by_id[7].get("value", {}).get("message", ""))
+        check("release leaves one active", by_id[8]["ok"] and "(active=1)" in by_id[8]["value"]["message"],
+              by_id[8].get("value", {}).get("message", ""))
 
         # 一个工作区一个账本：不给 --db 时，引擎在工作区里新建 .ariadne/ledger.db
         workspace = root / "fresh-project"

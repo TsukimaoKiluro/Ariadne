@@ -12,8 +12,9 @@
 ```
 help                                     命令表
 ls [all] · tree [all]                    回看板；all 含归档与 INBOX
-show <id>                                节点详情（含 git 状态）
-work <id>                                设为当前 ACTIVE
+show <id>                                节点详情（含 git 状态与热度）
+work <id>                                设为当前 ACTIVE（排他：其它 active 降回 open）
+claim <id> / release <id>                并入 / 释放 active——可多条并存（子代理并行）
 accept <id>                              确认 proposed 候选
 resolve <id> <说明>                       标记 resolved
 verify <id> <说明与证据>                  标记 verified（证据必填）
@@ -23,7 +24,14 @@ pull <id>                                INBOX 拉进工作集
 add <标题>                                新建节点
 git                                      git 三态汇总
 refresh                                  重新读账本（clear / Ctrl+L 清屏）
+alt+↑↓ · alt+←→                          上下 / 左右平移看板
 ```
+
+## 并发：active 可以有多条
+
+`work` 保持排他（"这一轮只做一件"的约定不变）；`claim` 显式并入 active 而不降级别人，`release` 只放自己。适用于派了子代理、几条枝同时开工的场景。树上 **绿底标题 = ACTIVE**，可以同时看到好几条；被本轮工具碰过的那条更亮一档（0.34 vs 0.18）；`○` 的字形颜色仍然表示热度衰减。
+
+引擎侧对应 `yushang_claim` / `yushang_release`（[ari/core.py](ari/core.py)）、CLI `ari claim|release`、MCP 工具 `ari_claim` / `ari_release`（现在一共 15 个），事件流里记 `claim` / `release` 与 actor，并发由调用方自己负责——同时改同一枝仍要串行。
 
 ## 实时刷新与热度
 
@@ -110,8 +118,9 @@ Host 在 Connection 的 `/api` 通道上注册两个精确路由：
 ## 验证自己跑
 
 ```bash
-python tests/bridge_smoke.py    # 20 项：读写链路 + 拒绝路径 + UTF-8 往返 + workspace/ledger 回传
-python tests/git_smoke.py       # 14 项：committed / modified / untracked 三态与 dirty 汇总
+python tests/bridge_smoke.py    # 23 项：读写链路 + 拒绝路径 + UTF-8 往返 + claim/release + workspace/ledger 回传
+python tests/git_smoke.py       # 19 项：committed / modified / untracked 三态、upstream、冲突
 node tests/heat_smoke.mjs       # 8 项：轮次差 → 热度梯度与 working 判定
+python ../tests/test_multi_active.py   # 13 项：claim 并存 / work 排他 / release / 归档拒 claim
 node --check index.js && node --check client.js
 ```
