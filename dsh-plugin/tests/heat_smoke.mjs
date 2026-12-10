@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 热度装饰的单元测试：轮次差 → heat ∈ [0,1]，本轮 = 1（绿），≥5 轮 = 0（灰）。
  *
  *     node tests/heat_smoke.mjs
@@ -54,4 +54,13 @@ const edge = yushangHeatNode({ id: 'a' }, { turn: 15, last: new Map([['a', 10]])
 assert.equal(edge.heat, 0)
 assert.equal(edge.turnDelta, 5)
 
-console.log('ALL PASS  (heat: 8 assertions)')
+// 跨会话 recency：任意会话两分钟内碰过 → recent（子代理也看得见）
+const recent = new Map([['b', Date.now() - 5000], ['c', Date.now() - 600000]])
+const live = { nodes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }
+yushangDecorateHeat(live, 'another-session', heat, recent)
+const [la, lb, lc] = live.nodes
+assert.equal(la.recent, false, 'untouched node is not recent')
+assert.equal(lb.recent, true, 'touched 5s ago by another session is recent')
+assert.equal(lc.recent, false, 'touched 10min ago is stale')
+
+console.log('ALL PASS  (heat: 11 assertions)')

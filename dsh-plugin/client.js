@@ -325,10 +325,11 @@ window.__ModuleLoader__.load({
         style: heatTone ? { color: heatColor(heat) } : undefined,
       })
       segments.push({ t: ' ' + node.id, tone: 'id' })
-      // 活跃底色：active 可以同时有多条（子代理并行），被本轮工具碰到的更亮一档。
+      // 活跃底色：active 可以同时有多条（子代理并行），最近被任何人碰过的更亮一档。
+      const touched = node.working === true || node.recent === true
       const activeBg = node.status === 'active'
-        ? (node.working ? 'rgba(78, 201, 122, 0.34)' : 'rgba(78, 201, 122, 0.18)')
-        : (node.working ? 'rgba(78, 201, 122, 0.22)' : undefined)
+        ? (touched ? 'rgba(78, 201, 122, 0.34)' : 'rgba(78, 201, 122, 0.18)')
+        : (node.working ? 'rgba(78, 201, 122, 0.26)' : (node.recent ? 'rgba(78, 201, 122, 0.14)' : undefined))
       segments.push({
         t: ' ' + node.title,
         tone: 'text',
@@ -742,7 +743,7 @@ window.__ModuleLoader__.load({
             badgeSpan('untracked'), h('span', null, ' 未纳入 git   '),
             badgeSpan('conflict'), h('span', null, ' 账本冲突   '),
             badgeSpan('merged'), h('span', null, ' 合并去向   '),
-            h('span', null, '○ 热度：绿 = 本轮动过，灰 = ≥5 轮前   ● 绿底 = ACTIVE，可多条（claim 并列）'),
+            h('span', null, '○ 热度：绿 = 本轮动过，灰 = ≥5 轮前   ● 绿底 = ACTIVE（可多条，claim 并列），更亮 = 两分钟内动过（含子代理）'),
           ))
         }
 

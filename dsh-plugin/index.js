@@ -26,6 +26,7 @@ const YUSHANG_DEFAULT_TIMEOUT_MS = 20000
 const YUSHANG_READY_FILE = join(tmpdir(), 'dsh-ariadne-ready.json')
 const YUSHANG_TOOL_PATTERN = /^(mcp__[a-z0-9._-]+__)?ari_/i
 const YUSHANG_HEAT_WINDOW = 5
+const YUSHANG_RECENT_MS = 120000
 
 /** 从工具参数里取出它动的是哪个枝（node_id / parent_id / merged_into）。 */
 function yushangNodeIdFromArgs(raw) {
@@ -62,20 +63,26 @@ export function yushangHeatNode(node, state) {
   return node
 }
 
-export function yushangDecorateHeat(snapshot, sessionId, heat) {
+export function yushangDecorateHeat(snapshot, sessionId, heat, recent) {
   const state = heat.get(sessionId)
   const turn = state ? state.turn : 0
+  const now = Date.now()
   if (snapshot === null || typeof snapshot !== 'object') return snapshot
   if (Array.isArray(snapshot.nodes)) {
     let workingNode = ''
     for (const node of snapshot.nodes) {
       yushangHeatNode(node, state)
+      // 任意会话（含子代理）两分钟内碰过这条枝 → recent，父面板也看得见并发
+      const touchedAt = recent && typeof recent.get === 'function' ? recent.get(node.id) : undefined
+      node.recent = typeof touchedAt === 'number' && (now - touchedAt) < YUSHANG_RECENT_MS
       if (node.working) workingNode = node.id
     }
-    snapshot.heat = { turn, window: YUSHANG_HEAT_WINDOW, workingNode, sessionId }
+    snapshot.heat = { turn, window: YUSHANG_HEAT_WINDOW, workingNode, sessionId, recentMs: YUSHANG_RECENT_MS }
     return snapshot
   }
   yushangHeatNode(snapshot, state)
+  const touchedAt = recent && typeof recent.get === 'function' ? recent.get(snapshot.id) : undefined
+  snapshot.recent = typeof touchedAt === 'number' && (now - touchedAt) < YUSHANG_RECENT_MS
   return snapshot
 }
 
@@ -420,7 +427,7 @@ async function yushangRpc(request, host) {
     const bridge = pool.for(scope.workspace)
     const raw = await bridge.call(op, args)
     const value = (op === 'snapshot' || op === 'node') && host.heat
-      ? yushangDecorateHeat(raw, sessionId, host.heat)
+      ? yushangDecorateHeat(raw, sessionId, host.heat, host.recent)
       : raw
     hooks?.ok?.(op, scope, value)
     host.broadcast?.({ type: 'rpc', op, sessionId, nodeId: op === 'node' ? (args?.id ?? '') : '' })
@@ -491,6 +498,16 @@ export function apply(ctx, config) {
   }
   // 热度账：每个会话当前第几轮、每个枝最后一次被插件工具动过是第几轮。
   const heat = new Map()
+  // 任意会话（含子代理）最近碰过的枝：nodeId -> 时间戳。并发协作时父面板靠它看见别人在干活。
+  const recent = new Map()
+  const markRecent = (nodeId) => {
+    if (nodeId === '') return
+    recent.set(nodeId, Date.now())
+    if (recent.size > 800) {
+      const cutoff = Date.now() - YUSHANG_RECENT_MS
+      for (const [key, at] of recent) if (at < cutoff) recent.delete(key)
+    }
+  }
   const sinks = new Set()
   const broadcast = (payload) => {
     if (sinks.size === 0) return
@@ -506,7 +523,7 @@ export function apply(ctx, config) {
     return state
   }
 
-  const host = { ctx, pool, options, hooks, heat, broadcast }
+  const host = { ctx, pool, options, hooks, heat, recent, broadcast }
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     const sessionId = String(session?.id ?? '')
@@ -524,6 +541,7 @@ export function apply(ctx, config) {
     if (turn > state.turn) state.turn = turn
     if (nodeId !== '') {
       state.last.set(nodeId, turn)
+      markRecent(nodeId)
       if (state.last.size > 500) {
         const oldest = state.last.keys().next()
         if (oldest.done !== true) state.last.delete(oldest.value)
